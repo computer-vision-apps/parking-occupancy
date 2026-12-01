@@ -5,9 +5,10 @@ import os
 import re
 import sqlite3
 import sys
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event, Thread
 from typing import Annotated, Literal
 
 import cv2
@@ -19,9 +20,19 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.analysis import replay
+from backend.analysis import CpuBudgetExceeded, replay
 from backend.benchmarks import load_benchmark_bundle, resolve_failure_image
 from backend.boundary import LocalBoundary
+from backend.demo_guard import (
+    DEFAULT_DEMO_MAX_UPLOADS,
+    SlidingWindowRateLimiter,
+    cleanup_upload_files,
+    demo_cpu_cap_seconds,
+    demo_heavy_rpm,
+    demo_ttl_seconds,
+    expires_at_iso,
+    is_demo_mode,
+)
 from backend.layouts import LayoutError, export_json_layout, parse_json_layout, parse_pklot_xml
 from backend.media import (
     DEFAULT_BOUNDS,
@@ -78,24 +89,42 @@ class LayoutImportWrite(LocalBody):
     content: str = Field(min_length=1, max_length=950_000)
 
 
+def runtime_data_dir() -> Path:
+    if configured := os.getenv("PARKING_DATA_DIR"):
+        return Path(configured)
+    return DATA
+
+
+def uploads_dir() -> Path:
+    default_uploads = ROOT / ".parking" / "uploads"
+    if UPLOADS != default_uploads:
+        return UPLOADS
+    return runtime_data_dir() / "uploads"
+
+
 def local_database() -> Path:
-    profile = os.getenv("CV04_PROFILE", "local")
-    if not re.fullmatch(r"(?:local|test-[a-z0-9-]{1,48})", profile):
+    profile = "demo" if is_demo_mode() else os.getenv("CV04_PROFILE", "local")
+    if not re.fullmatch(r"(?:local|demo|test-[a-z0-9-]{1,48})", profile):
         raise RuntimeError("invalid_local_profile")
-    DATA.mkdir(exist_ok=True)
-    path = DATA / f"{profile}.sqlite3"
-    if path.resolve() != path or DATA.resolve() != DATA:
+    base = runtime_data_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    path = base / f"{profile}.sqlite3"
+    if path.resolve() != path or base.resolve() != base:
         raise RuntimeError("invalid_local_database_path")
     return path
 
 
-def catalog_path() -> Path:
+def load_all_catalog_sources() -> dict[str, SourceSpec]:
     if configured := os.getenv("PARKING_CATALOG"):
-        return Path(configured)
+        return load_catalog_sources(Path(configured))
+    sources: dict[str, SourceSpec] = {}
     fixtures = DATA / "fixtures" / "catalog.json"
     if fixtures.is_file():
-        return fixtures
-    return ROOT / "assets" / "samples" / "catalog.json"
+        sources.update(load_catalog_sources(fixtures))
+    samples = ROOT / "assets" / "samples" / "catalog.json"
+    for sid, spec in load_catalog_sources(samples).items():
+        sources.setdefault(sid, spec)
+    return sources
 
 
 def load_catalog_sources(path: Path) -> dict[str, SourceSpec]:
@@ -133,18 +162,55 @@ def load_catalog_sources(path: Path) -> dict[str, SourceSpec]:
     return sources
 
 
+def purge_demo_if_needed(server: FastAPI) -> None:
+    if not getattr(server.state, "demo", False):
+        return
+    ttl = getattr(server.state, "demo_ttl", 900)
+    up_dir = getattr(server.state, "uploads_dir", uploads_dir())
+    removed = server.state.store.purge_expired(
+        max_age_seconds=ttl,
+        max_uploads=DEFAULT_DEMO_MAX_UPLOADS,
+    )
+    cleanup_upload_files(up_dir, removed, ttl)
+
+
 @asynccontextmanager
 async def lifespan(server: FastAPI):
     cv2.setNumThreads(1)
-    UPLOADS.mkdir(parents=True, exist_ok=True)
+    demo = is_demo_mode()
+    up_dir = uploads_dir()
+    up_dir.mkdir(parents=True, exist_ok=True)
+    server.state.demo = demo
+    server.state.demo_ttl = demo_ttl_seconds()
+    server.state.demo_cpu_cap = demo_cpu_cap_seconds()
+    server.state.uploads_dir = up_dir
+    server.state.rate_limiter = SlidingWindowRateLimiter(heavy_limit=demo_heavy_rpm())
+    server.state.demo_semaphore = BoundedSemaphore(int(os.getenv("PARKING_DEMO_CONCURRENCY", "2")))
     server.state.store = Store(local_database())
-    server.state.sources = load_catalog_sources(catalog_path())
+    server.state.sources = load_all_catalog_sources()
     server.state.models = ModelRegistry.from_manifest(
         ROOT / "models" / "manifest.json",
         DATA / "models",
         strict=os.getenv("PARKING_STRICT_MODELS") == "1",
     )
-    yield
+    purge_demo_if_needed(server)
+    stop_event = Event()
+    cleaner: Thread | None = None
+    if demo:
+        interval = max(10.0, min(60.0, float(server.state.demo_ttl) / 2.0))
+
+        def _sweep():
+            while not stop_event.wait(interval):
+                purge_demo_if_needed(server)
+
+        cleaner = Thread(target=_sweep, daemon=True, name="demo-ttl-purge")
+        cleaner.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if cleaner is not None:
+            cleaner.join(timeout=1.0)
 
 
 app = FastAPI(
@@ -163,7 +229,10 @@ def registry(request: Request) -> ModelRegistry:
 
 
 @contextmanager
-def admission():
+def admission(request: Request | None = None):
+    if request is not None and getattr(request.app.state, "demo", False):
+        yield
+        return
     if not processing.acquire(blocking=False):
         raise ParkingError("processing_busy", 429)
     try:
@@ -173,7 +242,8 @@ def admission():
 
 
 def all_sources(request: Request) -> list[SourceSpec]:
-    uploaded = store(request).list_uploaded_sources(UPLOADS)
+    up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
+    uploaded = store(request).list_uploaded_sources(up_dir)
     catalog_items = list(request.app.state.sources.values())
     return [*uploaded, *catalog_items]
 
@@ -181,17 +251,18 @@ def all_sources(request: Request) -> list[SourceSpec]:
 def get_source(request: Request, lot_id: str, source_id: str | None = None) -> SourceSpec:
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
+    up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
     catalog_sources: dict[str, SourceSpec] = request.app.state.sources
     if source_id is None:
         if catalog_sources:
             return next(iter(catalog_sources.values()))
-        uploaded = store(request).list_uploaded_sources(UPLOADS)
+        uploaded = store(request).list_uploaded_sources(up_dir)
         if not uploaded:
             raise ParkingError("source_not_found", 404)
         return uploaded[0]
     if spec := catalog_sources.get(source_id):
         return spec
-    if up_spec := store(request).get_uploaded_source(source_id, UPLOADS):
+    if up_spec := store(request).get_uploaded_source(source_id, up_dir):
         return up_spec
     raise ParkingError("source_not_found", 404)
 
@@ -284,6 +355,11 @@ def invalid_value(_request: Request, exc: ValueError):
     return JSONResponse({"code": str(exc) if str(exc) in codes else "invalid_request"}, status_code=422)
 
 
+@app.exception_handler(CpuBudgetExceeded)
+def cpu_budget_exceeded(_request: Request, _exc: CpuBudgetExceeded):
+    return JSONResponse({"code": "job_cpu_limit"}, status_code=422)
+
+
 @app.exception_handler(sqlite3.OperationalError)
 def database_unavailable(_request: Request, _exc: sqlite3.OperationalError):
     print("parking_database_operation_failed", file=sys.stderr)
@@ -299,11 +375,16 @@ def liveness() -> dict[str, str]:
 def catalog(lot_id: str, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
+    purge_demo_if_needed(request.app)
     sources = all_sources(request)
     first = sources[0] if sources else None
+    demo = bool(getattr(request.app.state, "demo", False))
+    ttl_sec = int(getattr(request.app.state, "demo_ttl", 900))
     return {
         "lotId": "demo",
         "tz": "UTC",
+        "mode": "demo" if demo else "local",
+        "demoTtlMinutes": max(1, round(ttl_sec / 60)),
         "width": first.width if first else 1280,
         "height": first.height if first else 720,
         "frames": first.frame_count if first else 1,
@@ -317,9 +398,21 @@ def catalog(lot_id: str, request: Request):
 async def upload_media(lot_id: str, request: Request, files: list[UploadFile] = File(...)):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    with admission():
-        spec = await ingest_uploaded_files(files, UPLOADS)
-        store(request).save_uploaded_source(spec, UPLOADS)
+    purge_demo_if_needed(request.app)
+    demo = bool(getattr(request.app.state, "demo", False))
+    ttl_sec = int(getattr(request.app.state, "demo_ttl", 900))
+    bounds = (
+        replace(DEFAULT_BOUNDS, max_frames=60, max_timelapse_images=16, max_timelapse_total_bytes=16 * 1024 * 1024)
+        if demo
+        else DEFAULT_BOUNDS
+    )
+    expires_at = expires_at_iso(ttl_sec) if demo else None
+    up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
+    ctx = nullcontext() if demo else admission(request)
+    with ctx:
+        spec = await ingest_uploaded_files(files, up_dir, bounds=bounds, expires_at=expires_at)
+        store(request).save_uploaded_source(spec, up_dir)
+        purge_demo_if_needed(request.app)
         return {"source": _source_summary(spec)}
 
 
@@ -352,7 +445,7 @@ def frame_image(lot_id: str, frame: FRAME, request: Request, sourceId: SOURCE | 
     spec = get_source(request, lot_id, sourceId)
     if frame >= spec.frame_count:
         raise ParkingError("invalid_frame_index", 422)
-    with admission():
+    with admission(request):
         if not spec.media_path.is_file():
             raise ParkingError("clip_unavailable", 503)
         if spec.kind != "timelapse" and spec.source_hash and sha256_file(spec.media_path) != spec.source_hash:
@@ -382,12 +475,13 @@ def save_spaces(lot_id: str, body: SpaceWrite, request: Request):
 
 @app.post(PREFIX + "/runs")
 def run_clip(lot_id: str, body: RunWrite, request: Request):
+    purge_demo_if_needed(request.app)
     spec = get_source(request, lot_id, body.sourceId)
     adapter = registry(request).get(body.modelVersion)
     if adapter is None:
         raise ParkingError("invalid_request", 422)
     repository = store(request)
-    with admission():
+    with admission(request):
         config = repository.calibration(spec)
         version = config["configVersion"]
         if not version:
@@ -400,7 +494,8 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
         if existing := repository.completed(run_id):
             return existing
         spaces = [Space.model_validate(item) for item in config["spaces"]]
-        result = replay(frames, spaces, adapter, fps=spec.fps, reference=reference)
+        cpu_cap = getattr(request.app.state, "demo_cpu_cap", 15.0) if getattr(request.app.state, "demo", False) else None
+        result = replay(frames, spaces, adapter, fps=spec.fps, reference=reference, cpu_budget_seconds=cpu_cap)
         return repository.record(
             {
                 "runId": run_id,

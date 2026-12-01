@@ -97,6 +97,58 @@ class Store:
                 out.append(spec)
         return out
 
+    def purge_expired(
+        self,
+        *,
+        max_age_seconds: int,
+        max_uploads: int | None = None,
+        now: datetime | None = None,
+    ) -> list[str]:
+        """Delete expired upload sources, runs older than TTL, and orphan calibrations."""
+        ref = datetime.now(UTC) if now is None else now
+        cutoff_iso = (ref - timedelta(seconds=max_age_seconds)).isoformat(timespec="milliseconds")
+        now_iso = ref.isoformat(timespec="milliseconds")
+        with self.connection(write=True) as db:
+            expired = db.execute(
+                "SELECT source_id, camera FROM sources WHERE is_upload = 1 "
+                "AND ((expires_at IS NOT NULL AND expires_at <= ?) OR created_at <= ?)",
+                (now_iso, cutoff_iso),
+            ).fetchall()
+            removed_ids = [r["source_id"] for r in expired]
+            removed_cams = {r["camera"] for r in expired}
+
+            if max_uploads is not None and max_uploads >= 0:
+                keep_rows = db.execute(
+                    "SELECT source_id, camera FROM sources WHERE is_upload = 1 ORDER BY created_at DESC"
+                ).fetchall()
+                seen = set(removed_ids)
+                remaining = [r for r in keep_rows if r["source_id"] not in seen]
+                for extra in remaining[max_uploads:]:
+                    removed_ids.append(extra["source_id"])
+                    removed_cams.add(extra["camera"])
+
+            if removed_ids:
+                marks = ",".join("?" for _ in removed_ids)
+                db.execute(f"DELETE FROM runs WHERE source IN ({marks})", removed_ids)
+                db.execute(f"DELETE FROM sources WHERE source_id IN ({marks})", removed_ids)
+
+            db.execute("DELETE FROM runs WHERE completed_at <= ?", (cutoff_iso,))
+            if removed_cams:
+                cam_marks = ",".join("?" for _ in removed_cams)
+                db.execute(
+                    f"DELETE FROM calibrations WHERE camera IN ({cam_marks}) "
+                    "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.camera = calibrations.camera "
+                    "AND r.version = calibrations.version)",
+                    list(removed_cams),
+                )
+            db.execute(
+                "DELETE FROM calibrations WHERE created_at <= ? "
+                "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.camera = calibrations.camera "
+                "AND r.version = calibrations.version)",
+                (cutoff_iso,),
+            )
+        return removed_ids
+
     def save_uploaded_source(self, spec: SourceSpec, upload_root: Path) -> None:
         root = upload_root.resolve()
         if spec.kind == "timelapse" and spec.frame_paths:

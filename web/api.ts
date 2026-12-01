@@ -9,7 +9,11 @@ export type Source = {
   id: string; kind: "image" | "video" | "timelapse"; width: number; height: number; frames: number; fps: number
   condition: string; split: string; attribution?: string | null; isUpload?: boolean; suggestedSpaces: Space[]
 }
-export type Catalog = { width: number; height: number; fps: number; frames: number; models: Model[]; sources: Source[] }
+export type Catalog = {
+  width: number; height: number; fps: number; frames: number
+  mode?: "local" | "demo"; demoTtlMinutes?: number
+  models: Model[]; sources: Source[]
+}
 export type Calibration = { sourceId: string; configVersion: number; spaces: Space[] }
 export type BayReading = { spaceId: string; state: State; confidence: number | null; reason: Key }
 export type Counts = { occupied: number; free: number; unknown: number; total: number }
@@ -93,7 +97,8 @@ export function errorKey(error: unknown): Key {
   const messages: Record<string, Key> = {
     calibration_conflict: "conflict", invalid_request: "invalidRequest", invalid_polygon: "invalidPolygon",
     overlapping_spaces: "invalidPolygon", duplicate_space: "invalidPolygon", invalid_clip: "invalidClip",
-    clip_unavailable: "clipUnavailable", processing_busy: "processingBusy", calibration_required: "saveFirst",
+    clip_unavailable: "clipUnavailable", processing_busy: "processingBusy", rate_limited: "rateLimited",
+    job_cpu_limit: "jobCpuLimit", calibration_required: "saveFirst",
     media_too_large: "mediaTooLarge", unsupported_media_type: "unsupportedMedia", unsupported_codec: "unsupportedMedia",
     invalid_image: "unsupportedMedia", invalid_video: "unsupportedMedia", video_too_long: "videoTooLong",
     too_many_frames: "videoTooLong", video_memory_limit: "videoTooLong", invalid_dimensions: "invalidDimensions",

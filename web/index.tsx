@@ -35,6 +35,9 @@ function App() {
   }
 
   const source = catalog?.sources.find(item => item.id === active) ?? catalog?.sources[0]
+  const sourceBadgeKey: Key = source?.isUpload
+    ? "sampleUpload"
+    : source?.id.startsWith("pklot-") ? "sampleReal" : "sample"
   return <>
     <a className="skip" href="#main">{t("skip")}</a>
     <header className="masthead">
@@ -47,9 +50,12 @@ function App() {
         </nav>
       </div>
     </header>
+    {catalog?.mode === "demo" && <div className="demo-banner" role="region" aria-label={t("demoBannerLabel")}>
+      <div className="content">{t("demoBannerText", { minutes: catalog.demoTtlMinutes ?? 15 })}</div>
+    </div>}
     <main id="main" tabIndex={-1} className="content">
       <div className="page-heading">
-        <div><span className="source-tag">{t("sample")}</span>
+        <div><span className="source-tag">{t(sourceBadgeKey)}</span>
           <h1>{t("site")}</h1><p>{t("subtitle")}</p>
         </div>
         {catalog && catalog.sources.length > 0 && <label className="source-select">{t("sourceLabel")}

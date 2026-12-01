@@ -1,0 +1,26 @@
+services:
+  parking:
+    build: .
+    image: parking-occupancy:latest
+    ports:
+      - "127.0.0.1:8040:8040"
+    environment:
+      PARKING_MODE: "demo"
+      PARKING_DATA_DIR: "/tmp/parking-demo"
+      PARKING_DEMO_TTL_SECONDS: "900"
+      PARKING_DEMO_RPM: "12"
+      PARKING_DEMO_CONCURRENCY: "2"
+      PARKING_DEMO_CPU_SECONDS: "15"
+      PARKING_STRICT_MODELS: "0"
+    volumes:
+      - ./.parking/models:/app/.parking/models:ro
+    tmpfs:
+      - /tmp/parking-demo:size=256M,uid=10001,gid=10001,noexec,nosuid
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: "2.0"
+    mem_limit: "1536m"
+    restart: unless-stopped

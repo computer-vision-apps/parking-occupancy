@@ -193,3 +193,26 @@ test("upload image, click-draw bay, duplicate, nudge with arrow keys, and run es
   })).violations)
   expect(v).toEqual([])
 })
+
+test("public demo banner and attributed PKLot sample inspection remain accessible", async ({ page }) => {
+  await page.route("/api/v1/lots/demo/catalog", async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.mode = "demo"
+    json.demoTtlMinutes = 15
+    await route.fulfill({ response, json })
+  })
+  await page.goto("/")
+  await expect(page.getByRole("region", { name: "Public demo notice" })).toContainText(
+    "Public demo — do not upload private images"
+  )
+  await page.getByLabel("Source clip").selectOption("pklot-ufpr04-sunny")
+  await expect(page.getByText(/PKLot · UFPR04.*CC BY 4\.0/)).toBeVisible()
+  await expect(page.locator(".camera img")).toHaveJSProperty("complete", true)
+  const axeSrc = await import("node:fs/promises").then(fs => fs.readFile(axePath, "utf-8"))
+  await page.evaluate(axeSrc)
+  const violations = await page.evaluate(async () => (await window.axe.run({
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
+  })).violations)
+  expect(violations).toEqual([])
+})

@@ -2,11 +2,15 @@
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from time import perf_counter_ns
+from time import perf_counter_ns, process_time
 
 import numpy as np
 
 from backend.vision import SMOOTH_SAMPLES, STATES, Observation, OccupancyAdapter, Smoother, Space, State
+
+
+class CpuBudgetExceeded(Exception):
+    """Raised when a single replay job exceeds its configured CPU budget."""
 
 
 @dataclass
@@ -41,13 +45,17 @@ def replay(
     *,
     fps: float = 1.0,
     reference: np.ndarray | None = None,
+    cpu_budget_seconds: float | None = None,
 ) -> Replay:
     if len(frames) == 0:
         raise ValueError("empty_frames")
     use_smoother = len(frames) >= SMOOTH_SAMPLES
     smoothers = {space.spaceId: Smoother() for space in spaces}
     result = Replay([], [], [], fps=fps)
+    cpu_start = process_time()
     for frame in frames:
+        if cpu_budget_seconds is not None and (process_time() - cpu_start) > cpu_budget_seconds:
+            raise CpuBudgetExceeded("job_cpu_limit")
         start = perf_counter_ns()
         raw = adapter.observe_frame(frame, spaces, reference=reference)
         smoothed = (
