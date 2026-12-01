@@ -7,7 +7,7 @@ This register records every image dataset evaluated or used in this project, its
 - **Source page:** [UFPR VRI Parking Lot Database](https://web.inf.ufpr.br/vri/databases/parking-lot-database/)
 - **Archive URL:** `https://www.inf.ufpr.br/vri/databases/PKLot.tar.gz` (4,898,276,304 bytes)
 - **Archive SHA-256:** `e89bbc1dc735298c478688d50c7a682fb3b0076a87b6634923132709f2d2fa9b` (verified locally on 2026-11-30)
-- **Owner:** Vision, Robotics and Imaging Laboratory (VRI), Department of Informatics, Federal University of Paraná (UFPR)
+- **Publisher:** Vision, Robotics and Imaging Laboratory (VRI), Department of Informatics, Federal University of Paraná (UFPR)
 - **License:** Creative Commons Attribution 4.0 International ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/))
 - **Required citation:**
   > Almeida, P., Oliveira, L. S., Silva Jr, E., Britto Jr, A., & Koerich, A. (2015). PKLot – A robust dataset for parking lot classification. *Expert Systems with Applications*, 42(11), 4937–4949.
@@ -18,14 +18,14 @@ This register records every image dataset evaluated or used in this project, its
 ## 2. CNRPark+EXT — Evaluated, Not Used
 
 - **Source page:** [CNRPark+EXT](http://cnrpark.it/)
-- **Owner:** Visual Information Processing Laboratory (ISTI-CNR, Pisa, Italy)
+- **Publisher:** Visual Information Processing Laboratory (ISTI-CNR, Pisa, Italy)
 - **License:** Open Data Commons Open Database License ([ODbL v1.0](https://opendatacommons.org/licenses/odbl/1-0/))
 - **Decision:** Skipped in favor of PKLot alone. PKLot already covers multi-lot cross-camera testing and sunny/cloudy/rainy weather conditions under CC BY 4.0 with full-image space polygons, avoiding ODbL v1.0 share-alike obligations.
 
 ## 3. Synthetic Regression Clips — Used for Deterministic Tests Only
 
 - **Source:** Generated locally by [tools/fixture.py](../tools/fixture.py)
-- **Owner:** Repository original procedural artwork (MIT License)
+- **Source Author:** Repository original procedural artwork (MIT License)
 - **License:** MIT
 - **Allowed use & redistribution:** Unrestricted under MIT.
 - **Purpose:** Deterministic CI unit tests, video smoothing transition delay checks, and failure recovery regression tests (never presented as real-world accuracy).
