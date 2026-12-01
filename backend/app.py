@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.analysis import replay
+from backend.benchmarks import load_benchmark_bundle, resolve_failure_image
 from backend.boundary import LocalBoundary
 from backend.layouts import LayoutError, export_json_layout, parse_json_layout, parse_pklot_xml
 from backend.media import (
@@ -436,6 +437,18 @@ def evaluation(lot_id: str, run_id: RunId, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
     return store(request).details(run_id, evaluate=True)
+
+
+@app.get(PREFIX + "/evaluation/real")
+def benchmark_evaluation(lot_id: str):
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
+    return {"lotId": "demo", **load_benchmark_bundle()}
+
+
+@app.get("/media/failures/{filename}")
+def failure_image(filename: str):
+    return FileResponse(resolve_failure_image(filename), media_type="image/png")
 
 
 @app.post(RUN + "/corrections")

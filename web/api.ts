@@ -33,6 +33,52 @@ export type Evaluation = { available: false; reason: string } | {
   falseVacancy: Fraction; unknownCoverage: Fraction; occupiedPrecision: Fraction; occupiedRecall: Fraction
   rawDelay: Delay; smoothedDelay: Delay; failures: Failure[]
 }
+export type SplitSummary = {
+  images: number; baysTotal: number; medianBaysPerImage: number
+  precision: number; recall: number; f1: number
+  falseVacancyRate: number; falseVacancyCount: number; trueOccupiedCount: number
+  unknownRate: number; unknownCount: number
+  confusion: Record<State, Record<State, number>>
+  p50Ms: number; p95Ms: number
+}
+export type RealModelReport = {
+  sha256: string
+  overall: SplitSummary
+  inDomain: SplitSummary
+  crossLot: SplitSummary
+  byWeather: Record<string, SplitSummary>
+  byLot: Record<string, SplitSummary>
+}
+export type FailureGalleryItem = {
+  id: string; filename: string; modelId: string; lot: string; weather: string
+  spaceId: string; expected: State; predicted: State; confidence: number | null
+  reason: string; category: string; summary: string; attribution: string
+}
+export type SyntheticConditionSummary = {
+  samples: number
+  falseVacancy: Fraction
+  unknownCoverage: Fraction
+  smoothedDelay: {
+    arrival: { delaysSeconds: number[]; missed: number; denominator: number }
+    departure: { delaysSeconds: number[]; missed: number; denominator: number }
+  }
+}
+export type RealEvaluationBundle = {
+  lotId: string
+  real: {
+    schemaVersion: number; generatedAtUtc: string; dataset: string; hardware: string; python: string
+    splits: { trainLots: string[]; crossLotHoldout: string; inDomainImagesEvaluated: number; crossLotImagesEvaluated: number }
+    models: Record<string, RealModelReport>
+    failureGallery?: FailureGalleryItem[]
+  }
+  synthetic: {
+    schemaVersion: number; dataset: string; python: string
+    models: Record<string, {
+      clips: number; p50Ms: number; p95Ms: number; computeFps: number
+      conditions: Record<string, SyntheticConditionSummary>
+    }>
+  } | null
+}
 
 const root = "/api/v1/lots/demo"
 

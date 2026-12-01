@@ -145,6 +145,12 @@ summary { min-height: 44px; padding-block: 0.7rem; cursor: pointer; color: var(-
 .skip { position: absolute; top: 0; z-index: 3; padding: 0.7rem; background: #152522; transform: translateY(-150%); }
 .skip:focus { transform: none; }
 .sr-only { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+.failure-section > * + * { margin-top: 0.65rem; }
+.failure-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+.failure-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: grid; align-content: start; }
+.failure-card img { width: 100%; height: auto; display: block; }
+.failure-body { padding: 0.85rem; display: grid; gap: 0.4rem; }
+.synthetic-banner { margin-bottom: 0.5rem; }
 @media (max-width: 55rem) {
   .work-grid, .review-grid { grid-template-columns: minmax(0, 1fr); }
 }

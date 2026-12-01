@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 2,
+  "dataset": "Synthetic 3-bay regression fixtures (not real footage)",
+  "python": "3.13.15",
+  "models": {
+    "reference-v1": {
+      "clips": 14,
+      "p50Ms": 2.553,
+      "p95Ms": 3.755,
+      "computeFps": 391.6,
+      "conditions": {
+        "clean": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "shadow": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "glare": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 36,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "partial": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 70,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [],
+              "missed": 2,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "low-light": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 0,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 160,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [],
+              "missed": 2,
+              "denominator": 2
+            }
+          }
+        },
+        "occlusion": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 98,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "blur": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        }
+      }
+    },
+    "crop-exemplars-v1": {
+      "clips": 14,
+      "p50Ms": 3.306,
+      "p95Ms": 4.625,
+      "computeFps": 301.4,
+      "conditions": {
+        "clean": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "shadow": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "glare": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 36,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "partial": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 12,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "low-light": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 2,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 88,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4
+              ],
+              "missed": 1,
+              "denominator": 2
+            }
+          }
+        },
+        "occlusion": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 4,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 98,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        },
+        "blur": {
+          "samples": 270,
+          "falseVacancy": {
+            "count": 0,
+            "denominator": 118
+          },
+          "unknownCoverage": {
+            "count": 82,
+            "denominator": 270
+          },
+          "smoothedDelay": {
+            "arrival": {
+              "delaysSeconds": [],
+              "missed": 2,
+              "denominator": 2
+            },
+            "departure": {
+              "delaysSeconds": [
+                0.4,
+                0.4
+              ],
+              "missed": 0,
+              "denominator": 2
+            }
+          }
+        }
+      }
+    }
+  }
+}

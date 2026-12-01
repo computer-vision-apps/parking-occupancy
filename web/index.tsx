@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { request, type Catalog, type Source } from "./api"
+import { Benchmark } from "./Benchmark"
 import { loadContent, t, type Key } from "./content"
 import { UploadForm } from "./Upload"
 import { Workspace, type DraftSession } from "./Workspace"
@@ -42,6 +43,7 @@ function App() {
         <nav aria-label={t("overview")}>
           <a href="#calibration">{t("calibration")}</a>
           <a href="#history">{t("history")}</a>
+          <a href="#evaluation">{t("evaluation")}</a>
         </nav>
       </div>
     </header>
@@ -64,6 +66,7 @@ function App() {
           <p role={failed ? "alert" : "status"}>{t(failed ? "loadError" : "loading")}</p>
           {failed && <button type="button" onClick={() => { setFailed(false); setAttempt(attempt + 1) }}>{t("retry")}</button>}
         </section>}
+      <Benchmark />
     </main>
   </>
 }

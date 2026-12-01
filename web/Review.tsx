@@ -110,8 +110,8 @@ export function Review({ detail, evidence, frame, frameFps, selectedBay, selectB
         </tr>)}
       </Table>
     </section>
-    <section className="panel" aria-labelledby="evaluation-title">
-      <h2 id="evaluation-title">{t("evaluation")}</h2>
+    <section className="panel" aria-labelledby="clip-evaluation-title">
+      <h2 id="clip-evaluation-title">{t("clipEvaluation")}</h2>
       <EvaluationPanel evidence={evidence} jump={jump} fps={frameFps} />
     </section>
     <section className="panel correction" aria-labelledby="correction-title">
