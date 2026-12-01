@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.classifier import ClassicalArtifact, ClassicalCropAdapter
+from backend.cnn import CnnCropAdapter
+from backend.detector import DetectorYoloxAdapter
 from backend.vision import OccupancyAdapter, ReferenceAdapter
 
 
@@ -85,6 +87,24 @@ class ModelRegistry:
                     raise ModelVerificationError(f"missing_artifact:{meta.filename}")
                 continue
             verify_artifact(artifact_path, meta.sha256)
+            cfg = entry.get("config") or {}
             if meta.kind == "classical":
                 registry.register(ClassicalCropAdapter(ClassicalArtifact.from_path(artifact_path)))
+            elif meta.kind == "cnn":
+                registry.register(
+                    CnnCropAdapter(
+                        artifact_path,
+                        model_id=meta.model_id,
+                        abstain_margin=float(cfg.get("abstainMargin", 0.08)),
+                    )
+                )
+            elif meta.kind == "detector":
+                registry.register(
+                    DetectorYoloxAdapter(
+                        artifact_path,
+                        model_id=meta.model_id,
+                        score_threshold=float(cfg.get("scoreThreshold", 0.25)),
+                        coverage_threshold=float(cfg.get("coverageThreshold", 0.25)),
+                    )
+                )
         return registry

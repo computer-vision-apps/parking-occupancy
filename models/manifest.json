@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "models": [
+    {
+      "modelId": "classical-crop-v1",
+      "kind": "classical",
+      "filename": "classical-crop-v1.json",
+      "sha256": "7516eccab43483e0bf51d0b3aa6ffd852e0a93cfd16ef24dcc217d134d41e9ba",
+      "license": "MIT",
+      "sourceUrl": "local-training"
+    },
+    {
+      "modelId": "cnn-mobilenetv3-v1",
+      "kind": "cnn",
+      "filename": "cnn-mobilenetv3-v1.onnx",
+      "sha256": "e35f336d61c7fca88e4be801a83c3cbbdc29289f01eb415aa16958952d79cf96",
+      "license": "BSD-3-Clause",
+      "sourceUrl": "local-training-mobilenet_v3_small",
+      "config": {
+        "abstainMargin": 0.25
+      }
+    },
+    {
+      "modelId": "detector-yolox-v1",
+      "kind": "detector",
+      "filename": "yolox_s.onnx",
+      "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx",
+      "config": {
+        "scoreThreshold": 0.1,
+        "coverageThreshold": 0.1
+      }
+    }
+  ]
+}
