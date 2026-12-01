@@ -6,7 +6,7 @@ line-length = 115
 select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "exercises"]
 addopts = "-m 'not exercise'"
 markers = ["exercise: learning exercises implemented by the reader (excluded from default runs)"]
 

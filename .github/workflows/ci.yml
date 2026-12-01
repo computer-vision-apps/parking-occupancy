@@ -34,7 +34,7 @@ jobs:
         run: python -m pip check
 
       - name: Lint Python
-        run: python -m ruff check backend tools tests
+        run: python -m ruff check backend tools tests exercises
 
       - name: Typecheck Python
         run: python -m mypy backend tools
