@@ -8,11 +8,11 @@ import sys
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Annotated
+from typing import Annotated, Literal
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi import Path as RoutePath
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -21,20 +21,24 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.analysis import replay
 from backend.boundary import LocalBoundary
+from backend.layouts import LayoutError, export_json_layout, parse_json_layout, parse_pklot_xml
 from backend.media import (
     DEFAULT_BOUNDS,
     MediaError,
     decode_frame_from_media,
     decode_image_bytes,
+    decode_timelapse_bytes,
     decode_video_file,
     read_bounded_bytes,
     sha256_file,
 )
 from backend.models import ModelRegistry
 from backend.storage import ROOT, ParkingError, SourceSpec, Store, utc_now
+from backend.uploads import ingest_uploaded_files
 from backend.vision import Space, State
 
 DATA = ROOT / ".parking"
+UPLOADS = DATA / "uploads"
 WEB = ROOT / "dist"
 PREFIX = "/api/v1/lots/{lot_id}"
 RUN = PREFIX + "/runs/{run_id}"
@@ -65,6 +69,12 @@ class ReviewWrite(LocalBody):
     spaceId: str = Field(pattern=r"^[A-Z0-9][A-Z0-9_-]{0,15}$")
     frame: int = Field(ge=0, lt=DEFAULT_BOUNDS.max_frames)
     label: State
+
+
+class LayoutImportWrite(LocalBody):
+    sourceId: SourceField
+    format: Literal["pklot_xml", "json"]
+    content: str = Field(min_length=1, max_length=950_000)
 
 
 def local_database() -> Path:
@@ -125,6 +135,7 @@ def load_catalog_sources(path: Path) -> dict[str, SourceSpec]:
 @asynccontextmanager
 async def lifespan(server: FastAPI):
     cv2.setNumThreads(1)
+    UPLOADS.mkdir(parents=True, exist_ok=True)
     server.state.store = Store(local_database())
     server.state.sources = load_catalog_sources(catalog_path())
     server.state.models = ModelRegistry.from_manifest(
@@ -160,37 +171,58 @@ def admission():
         processing.release()
 
 
+def all_sources(request: Request) -> list[SourceSpec]:
+    uploaded = store(request).list_uploaded_sources(UPLOADS)
+    catalog_items = list(request.app.state.sources.values())
+    return [*uploaded, *catalog_items]
+
+
 def get_source(request: Request, lot_id: str, source_id: str | None = None) -> SourceSpec:
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
     catalog_sources: dict[str, SourceSpec] = request.app.state.sources
     if source_id is None:
-        if not catalog_sources:
+        if catalog_sources:
+            return next(iter(catalog_sources.values()))
+        uploaded = store(request).list_uploaded_sources(UPLOADS)
+        if not uploaded:
             raise ParkingError("source_not_found", 404)
-        return next(iter(catalog_sources.values()))
-    spec = catalog_sources.get(source_id)
-    if spec is None:
-        raise ParkingError("source_not_found", 404)
-    return spec
+        return uploaded[0]
+    if spec := catalog_sources.get(source_id):
+        return spec
+    if up_spec := store(request).get_uploaded_source(source_id, UPLOADS):
+        return up_spec
+    raise ParkingError("source_not_found", 404)
 
 
 def decode_source_media(spec: SourceSpec) -> tuple[str, list[np.ndarray], np.ndarray | None]:
-    if spec.media_path.resolve() != spec.media_path or not spec.media_path.is_file():
-        raise ParkingError("clip_unavailable", 503)
     try:
         if spec.kind == "video":
+            if spec.media_path.resolve() != spec.media_path or not spec.media_path.is_file():
+                raise ParkingError("clip_unavailable", 503)
             decoded = decode_video_file(spec.media_path, DEFAULT_BOUNDS)
-            frames = decoded.frames
-            digest = decoded.source_hash
+            frames, digest = decoded.frames, decoded.source_hash
         elif spec.kind == "image":
+            if spec.media_path.resolve() != spec.media_path or not spec.media_path.is_file():
+                raise ParkingError("clip_unavailable", 503)
             raw = read_bounded_bytes(spec.media_path, DEFAULT_BOUNDS.max_image_bytes)
             img, _, _, _ = decode_image_bytes(raw, DEFAULT_BOUNDS)
-            frames = [img]
-            digest = sha256_file(spec.media_path)
+            frames, digest = [img], sha256_file(spec.media_path)
+        elif spec.kind == "timelapse":
+            if not spec.frame_paths:
+                raise ParkingError("clip_unavailable", 503)
+            items: list[bytes] = []
+            for p in spec.frame_paths:
+                if not p.is_file():
+                    raise ParkingError("clip_unavailable", 503)
+                items.append(read_bounded_bytes(p, DEFAULT_BOUNDS.max_image_bytes))
+            tl = decode_timelapse_bytes(items, DEFAULT_BOUNDS)
+            frames, digest = tl.frames, tl.source_hash
         else:
             raise ParkingError("invalid_clip", 422)
     except MediaError as exc:
-        raise ParkingError("invalid_clip" if exc.status in (415, 422) else exc.code, 422 if exc.status in (415, 422) else exc.status) from exc
+        status = 422 if exc.status in (415, 422) else exc.status
+        raise ParkingError("invalid_clip" if exc.status in (415, 422) else exc.code, status) from exc
     if spec.source_hash and digest != spec.source_hash:
         raise ParkingError("invalid_clip", 422)
     reference = None
@@ -202,6 +234,22 @@ def decode_source_media(spec: SourceSpec) -> tuple[str, list[np.ndarray], np.nda
     return digest, frames, reference
 
 
+def _source_summary(item: SourceSpec) -> dict:
+    return {
+        "id": item.id,
+        "kind": item.kind,
+        "width": item.width,
+        "height": item.height,
+        "frames": item.frame_count,
+        "fps": item.fps,
+        "condition": item.condition,
+        "split": item.split,
+        "attribution": item.attribution,
+        "isUpload": item.is_upload,
+        "suggestedSpaces": list(item.suggested_spaces),
+    }
+
+
 @app.exception_handler(ParkingError)
 def parking_error(_request: Request, exc: ParkingError):
     headers = {"Retry-After": "1"} if exc.status == 429 else None
@@ -211,6 +259,11 @@ def parking_error(_request: Request, exc: ParkingError):
 @app.exception_handler(MediaError)
 def media_error(_request: Request, exc: MediaError):
     return JSONResponse({"code": exc.code}, status_code=exc.status)
+
+
+@app.exception_handler(LayoutError)
+def layout_error(_request: Request, exc: LayoutError):
+    return JSONResponse({"code": str(exc)}, status_code=422)
 
 
 @app.exception_handler(RequestValidationError)
@@ -245,8 +298,8 @@ def liveness() -> dict[str, str]:
 def catalog(lot_id: str, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    catalog_sources: dict[str, SourceSpec] = request.app.state.sources
-    first = next(iter(catalog_sources.values()), None)
+    sources = all_sources(request)
+    first = sources[0] if sources else None
     return {
         "lotId": "demo",
         "tz": "UTC",
@@ -255,22 +308,42 @@ def catalog(lot_id: str, request: Request):
         "frames": first.frame_count if first else 1,
         "fps": first.fps if first else 1.0,
         "models": registry(request).model_ids(),
-        "sources": [
-            {
-                "id": item.id,
-                "kind": item.kind,
-                "width": item.width,
-                "height": item.height,
-                "frames": item.frame_count,
-                "fps": item.fps,
-                "condition": item.condition,
-                "split": item.split,
-                "attribution": item.attribution,
-                "suggestedSpaces": list(item.suggested_spaces),
-            }
-            for item in catalog_sources.values()
-        ],
+        "sources": [_source_summary(item) for item in sources],
     }
+
+
+@app.post(PREFIX + "/uploads", status_code=201)
+async def upload_media(lot_id: str, request: Request, files: list[UploadFile] = File(...)):
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
+    with admission():
+        spec = await ingest_uploaded_files(files, UPLOADS)
+        store(request).save_uploaded_source(spec, UPLOADS)
+        return {"source": _source_summary(spec)}
+
+
+@app.post(PREFIX + "/layouts/import")
+def import_layout(lot_id: str, body: LayoutImportWrite, request: Request):
+    spec = get_source(request, lot_id, body.sourceId)
+    raw = body.content.encode("utf-8")
+    if body.format == "pklot_xml":
+        spaces, _ = parse_pklot_xml(raw, spec.width, spec.height, make_disjoint=True)
+    else:
+        spaces = parse_json_layout(raw, spec.width, spec.height)
+    return {"sourceId": spec.id, "spaces": [space.model_dump() for space in spaces]}
+
+
+@app.get(PREFIX + "/layouts/export")
+def export_layout(lot_id: str, request: Request, sourceId: SOURCE | None = None):
+    spec = get_source(request, lot_id, sourceId)
+    config = store(request).calibration(spec)
+    spaces = [Space.model_validate(item) for item in config["spaces"]]
+    payload = export_json_layout(spaces, source_id=spec.id)
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", spec.id)[:40]
+    return JSONResponse(
+        payload,
+        headers={"Content-Disposition": f'attachment; filename="parking-layout-{safe_name}.json"'},
+    )
 
 
 @app.get(PREFIX + "/frame")
@@ -281,7 +354,7 @@ def frame_image(lot_id: str, frame: FRAME, request: Request, sourceId: SOURCE | 
     with admission():
         if not spec.media_path.is_file():
             raise ParkingError("clip_unavailable", 503)
-        if spec.source_hash and sha256_file(spec.media_path) != spec.source_hash:
+        if spec.kind != "timelapse" and spec.source_hash and sha256_file(spec.media_path) != spec.source_hash:
             raise ParkingError("invalid_clip", 422)
         img = decode_frame_from_media(
             spec.media_path,

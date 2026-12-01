@@ -7,7 +7,7 @@ export type Polygon = [number, number][]
 export type Space = { spaceId: string; polygon: Polygon }
 export type Source = {
   id: string; kind: "image" | "video" | "timelapse"; width: number; height: number; frames: number; fps: number
-  condition: string; split: string; attribution?: string | null; suggestedSpaces: Space[]
+  condition: string; split: string; attribution?: string | null; isUpload?: boolean; suggestedSpaces: Space[]
 }
 export type Catalog = { width: number; height: number; fps: number; frames: number; models: Model[]; sources: Source[] }
 export type Calibration = { sourceId: string; configVersion: number; spaces: Space[] }
@@ -48,12 +48,19 @@ export function errorKey(error: unknown): Key {
     calibration_conflict: "conflict", invalid_request: "invalidRequest", invalid_polygon: "invalidPolygon",
     overlapping_spaces: "invalidPolygon", duplicate_space: "invalidPolygon", invalid_clip: "invalidClip",
     clip_unavailable: "clipUnavailable", processing_busy: "processingBusy", calibration_required: "saveFirst",
+    media_too_large: "mediaTooLarge", unsupported_media_type: "unsupportedMedia", unsupported_codec: "unsupportedMedia",
+    invalid_image: "unsupportedMedia", invalid_video: "unsupportedMedia", video_too_long: "videoTooLong",
+    too_many_frames: "videoTooLong", video_memory_limit: "videoTooLong", invalid_dimensions: "invalidDimensions",
+    dimensions_too_large: "invalidDimensions", invalid_aspect_ratio: "invalidDimensions",
+    mismatched_dimensions: "mismatchedDimensions", invalid_xml: "invalidLayoutFile",
+    invalid_json: "invalidLayoutFile", invalid_layout: "invalidLayoutFile", empty_layout: "invalidLayoutFile",
+    layout_too_large: "invalidLayoutFile",
   }
   return messages[error.code] ?? "genericError"
 }
 
 export async function request<T>(path: string, options?: { body?: unknown; signal?: AbortSignal }): Promise<T> {
-  const signal = options?.signal ?? AbortSignal.timeout(5000)
+  const signal = options?.signal ?? AbortSignal.timeout(15000)
   const response = await fetch(root + path, options?.body === undefined ? { signal } : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body), signal,
   })
@@ -62,6 +69,32 @@ export async function request<T>(path: string, options?: { body?: unknown; signa
     throw new RequestError(typeof payload?.code === "string" ? payload.code : "request_failed", response.status)
   }
   return response.json() as Promise<T>
+}
+
+export async function uploadMedia(files: File[]): Promise<Source> {
+  const form = new FormData()
+  for (const file of files) form.append("files", file, file.name)
+  const response = await fetch(root + "/uploads", {
+    method: "POST", body: form, signal: AbortSignal.timeout(30000),
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null)
+    throw new RequestError(typeof payload?.code === "string" ? payload.code : "request_failed", response.status)
+  }
+  const data = await response.json() as { source: Source }
+  return data.source
+}
+
+export async function importLayout(
+  sourceId: string, format: "pklot_xml" | "json", content: string,
+): Promise<{ sourceId: string; spaces: Space[] }> {
+  return request<{ sourceId: string; spaces: Space[] }>("/layouts/import", {
+    body: { sourceId, format, content },
+  })
+}
+
+export function exportLayoutUrl(source: Source) {
+  return root + "/layouts/export" + sourceQuery(source)
 }
 
 export function sourceQuery(source: Source) {

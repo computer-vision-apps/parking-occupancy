@@ -83,6 +83,82 @@ class Store:
         finally:
             db.close()
 
+    def get_uploaded_source(self, source_id: str, upload_root: Path) -> SourceSpec | None:
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM sources WHERE source_id = ? AND is_upload = 1", (source_id,)).fetchone()
+        return self._row_to_source(row, upload_root) if row else None
+
+    def list_uploaded_sources(self, upload_root: Path) -> list[SourceSpec]:
+        with self.connection() as db:
+            rows = db.execute("SELECT * FROM sources WHERE is_upload = 1 ORDER BY created_at DESC").fetchall()
+        out: list[SourceSpec] = []
+        for row in rows:
+            if spec := self._row_to_source(row, upload_root):
+                out.append(spec)
+        return out
+
+    def save_uploaded_source(self, spec: SourceSpec, upload_root: Path) -> None:
+        root = upload_root.resolve()
+        if spec.kind == "timelapse" and spec.frame_paths:
+            stored_paths = [p.resolve().relative_to(root).as_posix() for p in spec.frame_paths]
+            media_payload = json.dumps(stored_paths)
+        else:
+            media_payload = spec.media_path.resolve().relative_to(root).as_posix()
+        with self.connection(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO sources "
+                "(source_id, camera, kind, width, height, fps, frame_count, media_path, "
+                "source_hash, attribution, is_upload, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    spec.id,
+                    spec.camera,
+                    spec.kind,
+                    spec.width,
+                    spec.height,
+                    spec.fps,
+                    spec.frame_count,
+                    media_payload,
+                    spec.source_hash,
+                    spec.attribution,
+                    utc_now(),
+                    spec.expires_at,
+                ),
+            )
+
+    @staticmethod
+    def _row_to_source(row: sqlite3.Row, upload_root: Path) -> SourceSpec | None:
+        root = upload_root.resolve()
+        kind: MediaKind = row["kind"]
+        if kind == "timelapse":
+            rel_list = json.loads(row["media_path"])
+            paths = tuple((root / rel).resolve() for rel in rel_list)
+            if not paths or any(not p.is_relative_to(root) for p in paths):
+                return None
+            primary = paths[0]
+        else:
+            primary = (root / row["media_path"]).resolve()
+            if not primary.is_relative_to(root):
+                return None
+            paths = None
+        return SourceSpec(
+            id=row["source_id"],
+            camera=row["camera"],
+            kind=kind,
+            width=int(row["width"]),
+            height=int(row["height"]),
+            fps=float(row["fps"]),
+            frame_count=int(row["frame_count"]),
+            media_path=primary,
+            source_hash=row["source_hash"],
+            condition="custom",
+            split="upload",
+            attribution=row["attribution"],
+            is_upload=True,
+            expires_at=row["expires_at"],
+            frame_paths=paths,
+        )
+
     @staticmethod
     def current(db: sqlite3.Connection, source: SourceSpec) -> dict:
         row = db.execute(

@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer"
 import { createRequire } from "node:module"
 import { test, expect } from "@playwright/test"
 
@@ -40,7 +41,7 @@ test("keyboard calibration, replay, review, and covered feed", async ({ page, re
   await tabTo(page, save)
   await page.keyboard.press("Enter")
   await expect(page.getByRole("status")).toContainText("Calibration saved as revision 1")
-  const run = page.getByRole("button", { name: "Run replay" })
+  const run = page.getByRole("button", { name: "Run estimate" })
   await run.focus()
   await page.keyboard.press("Enter")
   await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible().catch(async error => {
@@ -115,7 +116,7 @@ test.describe("narrow touch viewport", () => {
     await expect(coordinate).toHaveValue("0.17")
     await page.getByRole("button", { name: "Save calibration" }).click()
     await expect(page.getByRole("status")).toContainText("Calibration saved as revision 2")
-    await page.getByRole("button", { name: "Run replay" }).click()
+    await page.getByRole("button", { name: "Run estimate" }).click()
     await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible()
     await expect(page.getByText("Evaluation labels are available for the sample calibration.")).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
@@ -133,4 +134,52 @@ test("content model failure uses the bundled messages", async ({ page }) => {
   await page.goto("/")
   await expect(page).toHaveTitle("Vehicle & Parking Occupancy Vision")
   await expect(page.getByRole("heading", { name: "Demonstration lot" })).toBeVisible()
+})
+
+test("upload image, click-draw bay, duplicate, nudge with arrow keys, and run estimate", async ({ page }) => {
+  await page.goto("/")
+  await expect(page.getByRole("heading", { name: "Upload photo, video, or time-lapse" })).toBeVisible()
+  // Generate a minimal valid 120x90 PNG in browser canvas to upload.
+  const pngBuffer = await page.evaluate(async () => {
+    const c = document.createElement("canvas")
+    c.width = 160; c.height = 120
+    const ctx = c.getContext("2d")
+    ctx.fillStyle = "#566368"; ctx.fillRect(0, 0, 160, 120)
+    const blob = await new Promise(resolve => c.toBlob(resolve, "image/png"))
+    return Array.from(new Uint8Array(await blob.arrayBuffer()))
+  })
+  await page.getByLabel("Choose media files").setInputFiles({
+    name: "lot.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(pngBuffer),
+  })
+  await page.getByRole("button", { name: "Upload & inspect" }).click()
+  await expect(page.getByText("Loaded uploaded media (160 × 120, 1 frames)")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Draw bay" })).toBeEnabled()
+  await page.getByRole("button", { name: "Draw bay" }).click()
+  const canvas = page.locator("canvas.interactive")
+  await canvas.scrollIntoViewIfNeeded()
+  const box = await canvas.boundingBox()
+  expect(box).not.toBeNull()
+  await canvas.click({ position: { x: box.width * 0.1, y: box.height * 0.2 } })
+  await canvas.click({ position: { x: box.width * 0.35, y: box.height * 0.2 } })
+  await canvas.click({ position: { x: box.width * 0.35, y: box.height * 0.75 } })
+  await canvas.click({ position: { x: box.width * 0.1, y: box.height * 0.75 } })
+  await canvas.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByLabel("Bay ID")).toHaveValue("A")
+  await page.getByRole("button", { name: "Duplicate bay" }).click()
+  await expect(page.getByLabel("Bay ID")).toHaveValue("B")
+  await canvas.focus()
+  await page.keyboard.press("ArrowRight")
+  await page.getByRole("button", { name: "Save calibration" }).click()
+  await expect(page.getByText("Calibration saved as revision 1.")).toBeVisible()
+  await page.getByRole("button", { name: "Run estimate" }).click()
+  await expect(page.getByText("Reviewing a stored replay")).toBeVisible()
+  const axeSrc = await import("node:fs/promises").then(fs => fs.readFile(axePath, "utf-8"))
+  await page.evaluate(axeSrc)
+  const v = await page.evaluate(async () => (await window.axe.run({
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
+  })).violations)
+  expect(v).toEqual([])
 })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import { Camera, symbols } from "./Camera"
-import { CalibrationEditor, draftFrom, parseDraft, type DraftBay } from "./Calibration"
+import { CalibrationEditor, clampCoord, draftFrom, nextBayId, nudgePolygon, parseDraft, type DraftBay } from "./Calibration"
 import { Comparison, Review, StateMark } from "./Review"
 import { errorKey, request, sourceQuery, states, type Calibration, type Catalog, type Evaluation,
   type Model, type Occupancy, type Run, type RunDetail, type Source, type State } from "./api"
@@ -40,6 +40,8 @@ export function Workspace({ source, catalog, drafts }: {
   const [active, setActive] = useState<LoadedRun | null>(null)
   const [draft, setDraft] = useState<DraftBay[]>([])
   const [selected, setSelected] = useState(0)
+  const [drawMode, setDrawMode] = useState<"select" | "draw">("select")
+  const [drawingPoints, setDrawingPoints] = useState<[number, number][]>([])
   const [reviewBay, setReviewBay] = useState("")
   const [view, setView] = useState<"calibration" | "replay">("calibration")
   const [frame, setFrame] = useState(Math.max(0, source.frames - 1))
@@ -193,6 +195,29 @@ export function Workspace({ source, catalog, drafts }: {
     setNotice(null)
   }
 
+  function finishDrawing() {
+    if (drawingPoints.length < 3 || draft.length >= 256) return
+    const nextId = nextBayId(draft)
+    const poly: [string, string][] = drawingPoints.slice(0, 8).map(([x, y]) => [clampCoord(x), clampCoord(y)])
+    updateDraft([...draft, { spaceId: nextId, polygon: poly }])
+    setSelected(draft.length)
+    setDrawingPoints([])
+    setDrawMode("select")
+  }
+
+  function moveVertex(spaceId: string, vertexIndex: number, pt: [number, number]) {
+    updateDraft(draft.map(item => item.spaceId !== spaceId ? item : {
+      ...item,
+      polygon: item.polygon.map((pair, idx) => idx === vertexIndex ? [clampCoord(pt[0]), clampCoord(pt[1])] : pair),
+    }))
+  }
+
+  function nudgeSelected(spaceId: string, dx: number, dy: number) {
+    updateDraft(draft.map(item => item.spaceId !== spaceId ? item : {
+      ...item, polygon: nudgePolygon(item.polygon, dx, dy),
+    }))
+  }
+
   function jump(index: number, bay: string) {
     setFrame(index)
     setView("replay")
@@ -215,12 +240,25 @@ export function Workspace({ source, catalog, drafts }: {
             {t("snapshot")}</button>
         </div>}
         <Camera source={source} frame={frame} spaces={outline} readings={readings}
-          selected={preview ? draft[selected]?.spaceId : reviewBay} />
-        {source.frames > 1 && <label className="frame-range">
+          selected={preview ? draft[selected]?.spaceId : reviewBay}
+          interactive={preview}
+          drawMode={drawMode}
+          drawingPoints={drawingPoints}
+          onSelectBay={id => {
+            const idx = draft.findIndex(item => item.spaceId === id)
+            if (idx !== -1) setSelected(idx)
+          }}
+          onAddDrawPoint={pt => setDrawingPoints(curr => curr.length >= 8 ? curr : [...curr, pt])}
+          onFinishDrawing={finishDrawing}
+          onCancelDrawing={() => { setDrawingPoints([]); setDrawMode("select") }}
+          onUndoDrawPoint={() => setDrawingPoints(curr => curr.slice(0, -1))}
+          onMoveVertex={moveVertex}
+          onNudgeBay={nudgeSelected} />
+        {source.frames > 1 ? <label className="frame-range">
           <span>{t("runFrame", { frame: frame + 1, max: source.frames })}</span>
           <input type="range" aria-label={t("frameInput")} min={0} max={source.frames - 1} value={frame}
             onChange={event => setFrame(Number(event.target.value))} />
-        </label>}
+        </label> : <p className="muted source-note">{t("photoView", { width: source.width, height: source.height })}</p>}
         <p className="muted source-note">{source.attribution ?? t("sourceAttribution")}</p>
         <ul className="bay-list">
           {(active && !preview ? outline : occupancy.spaces).map(space => {
@@ -253,12 +291,19 @@ export function Workspace({ source, catalog, drafts }: {
             ? t("config", { version: savedConfig.configVersion }) : t("unversioned")}</span></div>
         <p className="muted">{t("draftHelp")}</p>
         <form onSubmit={save}>
-          <CalibrationEditor draft={draft} selected={selected} select={index => { setSelected(index); setView("calibration") }}
-            disabled={!!busy} update={updateDraft} />
+          <CalibrationEditor source={source} draft={draft} selected={selected}
+            select={index => { setSelected(index); setView("calibration") }}
+            disabled={!!busy} update={updateDraft}
+            drawMode={drawMode}
+            onStartDraw={() => { setDrawingPoints([]); setDrawMode("draw"); setView("calibration") }}
+            onFinishDraw={finishDrawing}
+            onCancelDraw={() => { setDrawingPoints([]); setDrawMode("select") }}
+            onUndoDraw={() => setDrawingPoints(curr => curr.slice(0, -1))}
+            canFinishDraw={drawingPoints.length >= 3} />
           <div className="actions">
-            <button type="button" className="quiet" disabled={!!busy} onClick={() => {
+            {source.suggestedSpaces.length > 0 && <button type="button" className="quiet" disabled={!!busy} onClick={() => {
               updateDraft(draftFrom(source.suggestedSpaces)); setSelected(0)
-            }}>{t("useSuggested")}</button>
+            }}>{t("useSuggested")}</button>}
             <button type="submit" disabled={!!busy || !dirty || !draft.length}>{t("save")}</button>
           </div>
         </form>
