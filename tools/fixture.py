@@ -1,4 +1,4 @@
-"""Original, plate-free synthetic fixed-camera clips and frame labels."""
+"""Original, plate-free synthetic fixed-camera clips for regression tests and tools."""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import av
 import cv2
 import numpy as np
 
@@ -136,7 +137,7 @@ def render(scene: Scene, index: int, reference: np.ndarray) -> np.ndarray:
 
 
 def load_clip(path: Path, expected: str) -> tuple[str, np.ndarray]:
-    """Admit only pinned catalog bytes, with a fixed raster budget."""
+    """Read legacy .pkv bytes and verify their SHA-256 pin (tests/tools only)."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         header = stream.read(len(FORMAT))
@@ -150,48 +151,77 @@ def load_clip(path: Path, expected: str) -> tuple[str, np.ndarray]:
     return digest.hexdigest(), np.frombuffer(payload, np.uint8).reshape(FRAMES, HEIGHT, WIDTH, 3)
 
 
+def encode_mp4(frames: np.ndarray, target: Path, fps: int = FPS) -> str:
+    """Write H.264 MP4 frames atomically and return its SHA-256 hex digest."""
+    with NamedTemporaryFile(dir=target.parent, suffix=".mp4", delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        with av.open(str(temporary), mode="w") as container:
+            stream = container.add_stream("libx264", rate=fps)
+            stream.width = int(frames.shape[2])
+            stream.height = int(frames.shape[1])
+            stream.pix_fmt = "yuv420p"
+            stream.options = {"crf": "10", "preset": "ultrafast"}
+            for bgr in frames:
+                for pkt in stream.encode(av.VideoFrame.from_ndarray(bgr, format="bgr24")):
+                    container.mux(pkt)
+            for pkt in stream.encode():
+                container.mux(pkt)
+        temporary.replace(target)
+        return hashlib.sha256(target.read_bytes()).hexdigest()
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def build_clip(scene: Scene, output: Path) -> dict:
     reference = background(scene)
-    path = output / f"{scene.id}.pkv"
+    frames = np.stack([render(scene, index, reference) for index in range(FRAMES)])
     digest = hashlib.sha256(FORMAT)
-    with NamedTemporaryFile(dir=output, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            stream.write(FORMAT)
-            for index in range(FRAMES):
-                frame = render(scene, index, reference).tobytes()
-                digest.update(frame)
-                stream.write(frame)
-            stream.close()
-            if digest.hexdigest() != PINS[scene.id]:
-                raise RuntimeError("fixture_version_or_digest_changed")
-            temporary.replace(path)
-        finally:
-            stream.close()
-            temporary.unlink(missing_ok=True)
+    digest.update(frames.tobytes())
+    if digest.hexdigest() != PINS[scene.id]:
+        raise RuntimeError("fixture_version_or_digest_changed")
+
+    mp4_path = output / f"{scene.id}.mp4"
+    mp4_hash = encode_mp4(frames, mp4_path, FPS)
+    ref_path = output / f"{scene.id}-ref.png"
+    ok, png_bytes = cv2.imencode(".png", reference)
+    if not ok:
+        raise RuntimeError("reference_png_encode_failed")
+    ref_path.write_bytes(png_bytes.tobytes())
+    ref_hash = hashlib.sha256(png_bytes.tobytes()).hexdigest()
     return {
         "sourceId": scene.id,
+        "camera": "demo-camera" if scene in (ACCEPTANCE, COVERED) else scene.id,
+        "kind": "video",
         "split": scene.split,
         "condition": scene.condition,
         "seed": scene.seed,
-        "sha256": digest.hexdigest(),
+        "width": WIDTH,
+        "height": HEIGHT,
         "fps": FPS,
-        "spaces": calibration(scene),
-        "annotations": [truth(scene, i) for i in range(FRAMES)],
+        "frames": FRAMES,
+        "mediaPath": mp4_path.name,
+        "mediaSha256": mp4_hash,
+        "referencePath": ref_path.name,
+        "referenceSha256": ref_hash,
+        "rawSha256": digest.hexdigest(),
+        "attribution": "Synthetic parking scene (CC0 / MIT)",
+        "suggestedSpaces": calibration(scene),
+        "annotations": [list(truth(scene, i)) for i in range(FRAMES)],
     }
+
+
+def generate_catalog(output: Path) -> dict:
+    output.mkdir(parents=True, exist_ok=True)
+    catalog_entries = [build_clip(scene, output) for scene in CATALOG.values()]
+    catalog = {"version": 2, "sources": catalog_entries}
+    (output / "catalog.json").write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+    return catalog
 
 
 if __name__ == "__main__":
     output = ROOT / ".parking" / "fixtures"
     if output.resolve() != output:
         raise RuntimeError("invalid_fixture_directory")
-    output.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "version": 1,
-        "source": "Original procedural artwork",
-        "width": WIDTH,
-        "height": HEIGHT,
-        "clips": [build_clip(scene, output) for scene in (*CATALOG.values(), *DEVELOPMENT)],
-    }
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Generated {len(manifest['clips'])} clips and frame-aligned labels in {output.relative_to(ROOT)}")
+    catalog = generate_catalog(output)
+    print(f"Generated {len(catalog['sources'])} standard MP4 clips in {output.relative_to(ROOT)}")

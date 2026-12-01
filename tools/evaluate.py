@@ -1,4 +1,4 @@
-"""Evaluate the frozen model pair on the held-out synthetic scenes."""
+"""Evaluate models on held-out synthetic regression scenes via standard MP4 input."""
 
 import ctypes
 import json
@@ -10,36 +10,78 @@ from time import perf_counter, process_time
 import cv2
 import numpy as np
 
-from backend.analysis import MODELS, replay, score
-from backend.fixture import EVALUATION, ROOT, build_clip, load_clip
-from backend.vision import STATES, Space
+from backend.analysis import replay, score
+from backend.classifier import ClassicalArtifact, ClassicalCropAdapter, features
+from backend.media import decode_video_file
+from backend.vision import STATES, Crop, OccupancyAdapter, ReferenceAdapter, Space
+from tools.fixture import (
+    DEVELOPMENT,
+    EVALUATION,
+    FPS,
+    FRAMES,
+    ROOT,
+    background,
+    build_clip,
+    calibration,
+    render,
+    truth,
+)
+
+
+def synthetic_classical_adapter() -> ClassicalCropAdapter:
+    buckets: dict[str, list[list[float]]] = {"FREE": [], "OCCUPIED": []}
+    for scene in DEVELOPMENT:
+        ref = background(scene)
+        spaces = [Space.model_validate(s) for s in calibration(scene)]
+        crops = [Crop(s, int(ref.shape[1]), int(ref.shape[0])) for s in spaces]
+        for index in (0, 13, FRAMES - 1):
+            frame = render(scene, index, ref)
+            for crop, label in zip(crops, truth(scene, index)):
+                buckets[label].append(features(frame[crop.region], crop.mask).tolist())
+    artifact = ClassicalArtifact.from_dict(
+        {
+            "modelId": "crop-exemplars-v1",
+            "freePrototypes": buckets["FREE"],
+            "occupiedPrototypes": buckets["OCCUPIED"],
+        }
+    )
+    return ClassicalCropAdapter(artifact)
 
 
 def evaluate(output: Path) -> dict:
     cv2.setNumThreads(1)
     start_wall, start_cpu = perf_counter(), process_time()
+    adapters: list[OccupancyAdapter] = [ReferenceAdapter(), synthetic_classical_adapter()]
     reports = {}
-    for model in MODELS:
+    for adapter in adapters:
         all_ms = []
-        by_condition = {}
+        by_condition: dict[str, list] = {}
         examples = []
         cold_ms = None
         for scene in EVALUATION:
             clip = build_clip(scene, output)
-            source_hash, frames = load_clip(output / f"{scene.id}.pkv", clip["sha256"])
-            spaces = [Space.model_validate(space) for space in clip["spaces"]]
+            decoded = decode_video_file(output / clip["mediaPath"])
+            reference = background(scene)
+            spaces = [Space.model_validate(space) for space in clip["suggestedSpaces"]]
             started = perf_counter()
-            result = replay(scene, spaces, frames, model)
-            evidence = score(scene, spaces, result)
+            result = replay(decoded.frames, spaces, adapter, fps=FPS, reference=reference)
+            evidence = score(
+                [truth(scene, i) for i in range(FRAMES)],
+                spaces,
+                spaces,
+                result,
+                fps=FPS,
+                condition=scene.condition,
+            )
             if cold_ms is None:
                 cold_ms = round((perf_counter() - started) * 1000, 2)
-            all_ms.extend(result.frame_ms[1:])  # Exclude first frame from each warm sample.
-            by_condition.setdefault(scene.condition, []).append((scene.id, source_hash, evidence))
+            all_ms.extend(result.frame_ms[1:])
+            by_condition.setdefault(scene.condition, []).append((scene.id, decoded.source_hash, evidence))
             issues = evidence["failures"]
             example = next((issue for issue in issues if issue["frame"] >= 15), None)
             if example is not None:
                 examples.append({"clip": scene.id, **example})
-        reports[model] = {
+        reports[adapter.model_id] = {
             "clips": len(EVALUATION),
             "coldReplayMs": cold_ms,
             "warmFrames": len(all_ms),
@@ -51,7 +93,8 @@ def evaluate(output: Path) -> dict:
         }
     elapsed, cpu = perf_counter() - start_wall, process_time() - start_cpu
     return {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
+        "dataset": "synthetic-regression",
         "python": platform.python_version(),
         "opencv": cv2.__version__,
         "numpy": np.__version__,
@@ -86,7 +129,7 @@ def peak_working_set() -> float | None:
 
     counters = ProcessMemoryCounters()
     counters.size = ctypes.sizeof(counters)
-    process = ctypes.c_void_p(-1)  # Current-process pseudo-handle.
+    process = ctypes.c_void_p(-1)
     ok = ctypes.windll.psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.size)
     return round(counters.peak_working_set / 1048576, 1) if ok else None
 
@@ -94,7 +137,7 @@ def peak_working_set() -> float | None:
 def aggregate(clips: list[tuple]) -> dict:
     scores = [evidence for _, _, evidence in clips]
     matrix = {a: {b: sum(s["confusion"][a][b] for s in scores) for b in STATES} for a in STATES}
-    result = {
+    result: dict = {
         "sources": {key: digest for key, digest, _ in clips},
         "confusion": matrix,
         "samples": sum(s["samples"] for s in scores),
@@ -118,7 +161,7 @@ if __name__ == "__main__":
     directory.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=directory) as temporary:
         report = evaluate(Path(temporary))
-    path = directory / "evaluation.json"
+    path = directory / "evaluation-synthetic.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     for model, results in report["models"].items():
         print(model, "p50/p95", results["p50Ms"], results["p95Ms"], "ms")

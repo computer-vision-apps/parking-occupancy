@@ -1,5 +1,6 @@
-"""Local API for Vehicle & Parking Occupancy Vision."""
+"""Local API for Parking Occupancy estimation."""
 
+import json
 import os
 import re
 import sqlite3
@@ -7,9 +8,10 @@ import sys
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Annotated, Literal
+from typing import Annotated
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, Query, Request
 from fastapi import Path as RoutePath
 from fastapi.exceptions import RequestValidationError
@@ -17,22 +19,19 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.analysis import MODELS, replay
+from backend.analysis import replay
 from backend.boundary import LocalBoundary
-from backend.fixture import (
-    ACCEPTANCE,
-    CATALOG,
-    FPS,
-    FRAMES,
-    HEIGHT,
-    PINS,
-    ROOT,
-    WIDTH,
-    Scene,
-    calibration,
-    load_clip,
+from backend.media import (
+    DEFAULT_BOUNDS,
+    MediaError,
+    decode_frame_from_media,
+    decode_image_bytes,
+    decode_video_file,
+    read_bounded_bytes,
+    sha256_file,
 )
-from backend.storage import ParkingError, Store, utc_now
+from backend.models import ModelRegistry
+from backend.storage import ROOT, ParkingError, SourceSpec, Store, utc_now
 from backend.vision import Space, State
 
 DATA = ROOT / ".parking"
@@ -40,9 +39,9 @@ WEB = ROOT / "dist"
 PREFIX = "/api/v1/lots/{lot_id}"
 RUN = PREFIX + "/runs/{run_id}"
 RunId = Annotated[str, RoutePath(pattern=r"^[0-9a-f]{64}$")]
-FRAME = Annotated[int, Query(ge=0, lt=FRAMES)]
-SOURCE = Annotated[str, Query(max_length=40)]
-SourceField = Annotated[str, Field(min_length=1, max_length=40)]
+FRAME = Annotated[int, Query(ge=0, lt=DEFAULT_BOUNDS.max_frames)]
+SOURCE = Annotated[str, Query(max_length=64)]
+SourceField = Annotated[str, Field(min_length=1, max_length=64)]
 Version = Annotated[int, Field(ge=0, le=256)]
 
 
@@ -53,18 +52,18 @@ class LocalBody(BaseModel):
 class SpaceWrite(LocalBody):
     sourceId: SourceField
     expectedVersion: Version
-    spaces: list[Space] = Field(min_length=1, max_length=16)
+    spaces: list[Space] = Field(min_length=1, max_length=256)
 
 
 class RunWrite(LocalBody):
     sourceId: SourceField
     configVersion: Version
-    modelVersion: Literal["reference-v1", "crop-exemplars-v1"]
+    modelVersion: str = Field(min_length=1, max_length=64)
 
 
 class ReviewWrite(LocalBody):
-    spaceId: str = Field(pattern=r"^[A-Z][A-Z0-9-]{0,15}$")
-    frame: int = Field(ge=0, lt=FRAMES)
+    spaceId: str = Field(pattern=r"^[A-Z0-9][A-Z0-9_-]{0,15}$")
+    frame: int = Field(ge=0, lt=DEFAULT_BOUNDS.max_frames)
     label: State
 
 
@@ -79,15 +78,65 @@ def local_database() -> Path:
     return path
 
 
+def catalog_path() -> Path:
+    if configured := os.getenv("PARKING_CATALOG"):
+        return Path(configured)
+    fixtures = DATA / "fixtures" / "catalog.json"
+    if fixtures.is_file():
+        return fixtures
+    return ROOT / "assets" / "samples" / "catalog.json"
+
+
+def load_catalog_sources(path: Path) -> dict[str, SourceSpec]:
+    if not path.is_file():
+        return {}
+    base = path.parent.resolve()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    sources: dict[str, SourceSpec] = {}
+    for entry in payload.get("sources", []):
+        media_path = (base / entry["mediaPath"]).resolve()
+        if not media_path.is_relative_to(base):
+            continue
+        ref_rel = entry.get("referencePath")
+        ref_path = (base / ref_rel).resolve() if ref_rel else None
+        if ref_path is not None and not ref_path.is_relative_to(base):
+            ref_path = None
+        annotations = entry.get("annotations")
+        sources[entry["sourceId"]] = SourceSpec(
+            id=entry["sourceId"],
+            camera=entry.get("camera", entry["sourceId"]),
+            kind=entry.get("kind", "video"),
+            width=int(entry["width"]),
+            height=int(entry["height"]),
+            fps=float(entry.get("fps", 1.0)),
+            frame_count=int(entry.get("frames", 1)),
+            media_path=media_path,
+            source_hash=entry["mediaSha256"],
+            condition=entry.get("condition", "custom"),
+            split=entry.get("split", "custom"),
+            suggested_spaces=tuple(entry.get("suggestedSpaces", [])),
+            annotations=tuple(tuple(row) for row in annotations) if annotations else None,
+            reference_path=ref_path,
+            attribution=entry.get("attribution"),
+        )
+    return sources
+
+
 @asynccontextmanager
 async def lifespan(server: FastAPI):
     cv2.setNumThreads(1)
     server.state.store = Store(local_database())
+    server.state.sources = load_catalog_sources(catalog_path())
+    server.state.models = ModelRegistry.from_manifest(
+        ROOT / "models" / "manifest.json",
+        DATA / "models",
+        strict=os.getenv("PARKING_STRICT_MODELS") == "1",
+    )
     yield
 
 
 app = FastAPI(
-    title="Vehicle & Parking Occupancy Vision", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    title="Parking Occupancy Vision", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 )
 app.add_middleware(LocalBoundary)
 processing = BoundedSemaphore(1)
@@ -95,6 +144,10 @@ processing = BoundedSemaphore(1)
 
 def store(request: Request) -> Store:
     return request.app.state.store
+
+
+def registry(request: Request) -> ModelRegistry:
+    return request.app.state.models
 
 
 @contextmanager
@@ -107,30 +160,57 @@ def admission():
         processing.release()
 
 
-def source(lot_id: str, source_id: str = ACCEPTANCE.id) -> Scene:
+def get_source(request: Request, lot_id: str, source_id: str | None = None) -> SourceSpec:
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    if not (scene := CATALOG.get(source_id)):
+    catalog_sources: dict[str, SourceSpec] = request.app.state.sources
+    if source_id is None:
+        if not catalog_sources:
+            raise ParkingError("source_not_found", 404)
+        return next(iter(catalog_sources.values()))
+    spec = catalog_sources.get(source_id)
+    if spec is None:
         raise ParkingError("source_not_found", 404)
-    return scene
+    return spec
 
 
-def clip(scene: Scene):
-    path = DATA / "fixtures" / f"{scene.id}.pkv"
+def decode_source_media(spec: SourceSpec) -> tuple[str, list[np.ndarray], np.ndarray | None]:
+    if spec.media_path.resolve() != spec.media_path or not spec.media_path.is_file():
+        raise ParkingError("clip_unavailable", 503)
     try:
-        if path.resolve() != path or not path.is_file():
-            raise OSError
-        return load_clip(path, PINS[scene.id])
-    except OSError as exc:
-        raise ParkingError("clip_unavailable", 503) from exc
-    except ValueError as exc:
-        raise ParkingError("invalid_clip", 422) from exc
+        if spec.kind == "video":
+            decoded = decode_video_file(spec.media_path, DEFAULT_BOUNDS)
+            frames = decoded.frames
+            digest = decoded.source_hash
+        elif spec.kind == "image":
+            raw = read_bounded_bytes(spec.media_path, DEFAULT_BOUNDS.max_image_bytes)
+            img, _, _, _ = decode_image_bytes(raw, DEFAULT_BOUNDS)
+            frames = [img]
+            digest = sha256_file(spec.media_path)
+        else:
+            raise ParkingError("invalid_clip", 422)
+    except MediaError as exc:
+        raise ParkingError("invalid_clip" if exc.status in (415, 422) else exc.code, 422 if exc.status in (415, 422) else exc.status) from exc
+    if spec.source_hash and digest != spec.source_hash:
+        raise ParkingError("invalid_clip", 422)
+    reference = None
+    if spec.reference_path is not None:
+        if not spec.reference_path.is_file():
+            raise ParkingError("clip_unavailable", 503)
+        raw_ref = read_bounded_bytes(spec.reference_path, DEFAULT_BOUNDS.max_image_bytes)
+        reference, _, _, _ = decode_image_bytes(raw_ref, DEFAULT_BOUNDS)
+    return digest, frames, reference
 
 
 @app.exception_handler(ParkingError)
 def parking_error(_request: Request, exc: ParkingError):
     headers = {"Retry-After": "1"} if exc.status == 429 else None
     return JSONResponse({"code": exc.code}, status_code=exc.status, headers=headers)
+
+
+@app.exception_handler(MediaError)
+def media_error(_request: Request, exc: MediaError):
+    return JSONResponse({"code": exc.code}, status_code=exc.status)
 
 
 @app.exception_handler(RequestValidationError)
@@ -152,77 +232,101 @@ def invalid_value(_request: Request, exc: ValueError):
 
 @app.exception_handler(sqlite3.OperationalError)
 def database_unavailable(_request: Request, _exc: sqlite3.OperationalError):
-    print("cv04_database_operation_failed", file=sys.stderr)
+    print("parking_database_operation_failed", file=sys.stderr)
     return JSONResponse({"code": "database_unavailable"}, status_code=503)
 
 
 @app.get("/health/live")
 def liveness() -> dict[str, str]:
-    return {"project": "CV-04", "status": "ok"}
+    return {"status": "ok"}
 
 
 @app.get(PREFIX + "/catalog")
-def catalog(lot_id: str):
-    source(lot_id)
+def catalog(lot_id: str, request: Request):
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
+    catalog_sources: dict[str, SourceSpec] = request.app.state.sources
+    first = next(iter(catalog_sources.values()), None)
     return {
         "lotId": "demo",
         "tz": "UTC",
-        "width": WIDTH,
-        "height": HEIGHT,
-        "frames": FRAMES,
-        "fps": FPS,
-        "models": MODELS,
+        "width": first.width if first else 1280,
+        "height": first.height if first else 720,
+        "frames": first.frame_count if first else 1,
+        "fps": first.fps if first else 1.0,
+        "models": registry(request).model_ids(),
         "sources": [
             {
-                "id": scene.id,
-                "condition": scene.condition,
-                "split": scene.split,
-                "suggestedSpaces": calibration(scene),
+                "id": item.id,
+                "kind": item.kind,
+                "width": item.width,
+                "height": item.height,
+                "frames": item.frame_count,
+                "fps": item.fps,
+                "condition": item.condition,
+                "split": item.split,
+                "attribution": item.attribution,
+                "suggestedSpaces": list(item.suggested_spaces),
             }
-            for scene in CATALOG.values()
+            for item in catalog_sources.values()
         ],
     }
 
 
 @app.get(PREFIX + "/frame")
-def frame_image(lot_id: str, frame: FRAME, sourceId: SOURCE = ACCEPTANCE.id):
-    scene = source(lot_id, sourceId)
-    # The same checked bytes supply the PNG.
+def frame_image(lot_id: str, frame: FRAME, request: Request, sourceId: SOURCE | None = None):
+    spec = get_source(request, lot_id, sourceId)
+    if frame >= spec.frame_count:
+        raise ParkingError("invalid_frame_index", 422)
     with admission():
-        _, frames = clip(scene)
-        ok, image = cv2.imencode(".png", frames[frame])
+        if not spec.media_path.is_file():
+            raise ParkingError("clip_unavailable", 503)
+        if spec.source_hash and sha256_file(spec.media_path) != spec.source_hash:
+            raise ParkingError("invalid_clip", 422)
+        img = decode_frame_from_media(
+            spec.media_path,
+            kind=spec.kind,
+            frame_index=frame,
+            bounds=DEFAULT_BOUNDS,
+            frame_paths=list(spec.frame_paths) if spec.frame_paths else None,
+        )
+        ok, encoded = cv2.imencode(".png", img)
     if not ok:
         raise ParkingError("preview_unavailable", 503)
-    return Response(image.tobytes(), media_type="image/png")
+    return Response(encoded.tobytes(), media_type="image/png")
 
 
 @app.get(PREFIX + "/spaces")
-def spaces_for(lot_id: str, request: Request, sourceId: SOURCE = ACCEPTANCE.id):
-    return store(request).calibration(source(lot_id, sourceId))
+def spaces_for(lot_id: str, request: Request, sourceId: SOURCE | None = None):
+    return store(request).calibration(get_source(request, lot_id, sourceId))
 
 
 @app.post(PREFIX + "/spaces")
 def save_spaces(lot_id: str, body: SpaceWrite, request: Request):
-    return store(request).save(source(lot_id, body.sourceId), body.expectedVersion, body.spaces)
+    return store(request).save(get_source(request, lot_id, body.sourceId), body.expectedVersion, body.spaces)
 
 
 @app.post(PREFIX + "/runs")
 def run_clip(lot_id: str, body: RunWrite, request: Request):
-    scene, repository = source(lot_id, body.sourceId), store(request)
+    spec = get_source(request, lot_id, body.sourceId)
+    adapter = registry(request).get(body.modelVersion)
+    if adapter is None:
+        raise ParkingError("invalid_request", 422)
+    repository = store(request)
     with admission():
-        config = repository.calibration(scene)
+        config = repository.calibration(spec)
         version = config["configVersion"]
         if not version:
             raise ParkingError("calibration_required")
         if body.configVersion != version:
             raise ParkingError("calibration_conflict")
         started_at = utc_now()
-        source_hash, frames = clip(scene)
-        run_id = repository.run_id(scene, source_hash, version, body.modelVersion)
+        source_hash, frames, reference = decode_source_media(spec)
+        run_id = repository.run_id(spec, source_hash, version, body.modelVersion)
         if existing := repository.completed(run_id):
             return existing
         spaces = [Space.model_validate(item) for item in config["spaces"]]
-        result = replay(scene, spaces, frames, body.modelVersion)
+        result = replay(frames, spaces, adapter, fps=spec.fps, reference=reference)
         return repository.record(
             {
                 "runId": run_id,
@@ -231,37 +335,40 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
                 "modelVersion": body.modelVersion,
                 "startedAtUtc": started_at,
             },
-            scene,
+            spec,
             spaces,
             result,
         )
 
 
 @app.get(PREFIX + "/occupancy")
-def occupancy(lot_id: str, request: Request, sourceId: SOURCE = ACCEPTANCE.id):
-    return store(request).occupancy(source(lot_id, sourceId))
+def occupancy(lot_id: str, request: Request, sourceId: SOURCE | None = None):
+    return store(request).occupancy(get_source(request, lot_id, sourceId))
 
 
 @app.get(PREFIX + "/runs")
-def history(lot_id: str, request: Request, sourceId: SOURCE = ACCEPTANCE.id):
-    return store(request).history(source(lot_id, sourceId))
+def history(lot_id: str, request: Request, sourceId: SOURCE | None = None):
+    return store(request).history(get_source(request, lot_id, sourceId))
 
 
 @app.get(RUN)
 def details(lot_id: str, run_id: RunId, request: Request):
-    source(lot_id)
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
     return store(request).details(run_id)
 
 
 @app.get(RUN + "/evaluation")
 def evaluation(lot_id: str, run_id: RunId, request: Request):
-    source(lot_id)
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
     return store(request).details(run_id, evaluate=True)
 
 
 @app.post(RUN + "/corrections")
 def correct(lot_id: str, run_id: RunId, body: ReviewWrite, request: Request):
-    source(lot_id)
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
     return store(request).correct(run_id, body.frame, body.spaceId, body.label)
 
 

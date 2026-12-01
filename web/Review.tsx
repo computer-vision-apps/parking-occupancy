@@ -168,7 +168,7 @@ export function Comparison({ runs, version }: { runs: Run[]; version: number }) 
   const fraction = (value: Fraction) => t("countPair", value)
   return <Table title="comparison" headings={["model", "falseVacancy", "unknownCoverage", "latency"]}>
     {evidence.map(({ run, result }) => <tr key={run.runId}>
-      <th scope="row">{t(run.modelVersion)}</th>
+      <th scope="row">{t(run.modelVersion as Key)}</th>
       <td>{result.available ? fraction(result.falseVacancy) : t("noScore")}</td>
       <td>{result.available ? fraction(result.unknownCoverage) : t("noScore")}</td>
       <td>{t("milliseconds", { value: run.performance.p95Ms })}</td>

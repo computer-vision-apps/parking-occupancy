@@ -1,19 +1,21 @@
-"""Versioned calibration and atomic replay results for the local parking lot."""
+"""Versioned calibration, source catalog metadata, and atomic replay storage."""
 
 import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
 from backend.analysis import Replay, score
-from backend.fixture import ACCEPTANCE, COVERED, FPS, FRAMES, ROOT, Scene
+from backend.media import MediaKind
 from backend.vision import STATES, Space, validate_spaces
 
+ROOT = Path(__file__).resolve().parents[1]
 FRESH_SECONDS = 30
 
 
@@ -23,15 +25,33 @@ class ParkingError(Exception):
         super().__init__(code)
 
 
+@dataclass(frozen=True)
+class SourceSpec:
+    id: str
+    camera: str
+    kind: MediaKind
+    width: int
+    height: int
+    fps: float
+    frame_count: int
+    media_path: Path
+    source_hash: str
+    condition: str = "custom"
+    split: str = "custom"
+    suggested_spaces: tuple[dict, ...] = ()
+    annotations: tuple[tuple[str, ...], ...] | None = None
+    reference_path: Path | None = None
+    attribution: str | None = None
+    is_upload: bool = False
+    expires_at: str | None = None
+    frame_paths: tuple[Path, ...] | None = None
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
-def camera(scene: Scene) -> str:
-    return "demo-camera" if scene in (ACCEPTANCE, COVERED) else scene.id
-
-
-def totals(spaces: list[dict]) -> dict:
+def totals(spaces: list[dict]) -> dict[str, int]:
     return {state.lower(): sum(space["state"] == state for space in spaces) for state in STATES}
 
 
@@ -42,7 +62,10 @@ class Store:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 db.executescript((ROOT / "migrations" / "001.sql").read_text(encoding="utf-8"))
-            elif version != 1:
+                db.executescript((ROOT / "migrations" / "002.sql").read_text(encoding="utf-8"))
+            elif version == 1:
+                db.executescript((ROOT / "migrations" / "002.sql").read_text(encoding="utf-8"))
+            elif version != 2:
                 raise RuntimeError("unsupported_database_version")
 
     @contextmanager
@@ -61,25 +84,25 @@ class Store:
             db.close()
 
     @staticmethod
-    def current(db: sqlite3.Connection, scene: Scene) -> dict:
+    def current(db: sqlite3.Connection, source: SourceSpec) -> dict:
         row = db.execute(
             "SELECT version, spaces FROM calibrations WHERE camera = ? ORDER BY version DESC LIMIT 1",
-            (camera(scene),),
+            (source.camera,),
         ).fetchone()
         return {
-            "sourceId": scene.id,
+            "sourceId": source.id,
             "configVersion": row["version"] if row else 0,
             "spaces": json.loads(row["spaces"]) if row else [],
         }
 
-    def calibration(self, scene: Scene) -> dict:
+    def calibration(self, source: SourceSpec) -> dict:
         with self.connection() as db:
-            return self.current(db, scene)
+            return self.current(db, source)
 
-    def save(self, scene: Scene, expected: int, spaces: list[Space]) -> dict:
-        validate_spaces(spaces)
+    def save(self, source: SourceSpec, expected: int, spaces: list[Space]) -> dict:
+        validate_spaces(spaces, source.width, source.height)
         with self.connection(write=True) as db:
-            current = self.current(db, scene)
+            current = self.current(db, source)
             if expected != current["configVersion"]:
                 raise ParkingError("calibration_conflict")
             payload = [space.model_dump() for space in sorted(spaces, key=lambda item: item.spaceId)]
@@ -89,13 +112,13 @@ class Store:
                 raise ParkingError("calibration_limit")
             db.execute(
                 "INSERT INTO calibrations VALUES (?, ?, ?, ?)",
-                (camera(scene), expected + 1, json.dumps(payload), utc_now()),
+                (source.camera, expected + 1, json.dumps(payload), utc_now()),
             )
-            return self.current(db, scene)
+            return self.current(db, source)
 
     @staticmethod
-    def run_id(scene: Scene, source_hash: str, version: int, model: str) -> str:
-        identity = json.dumps([scene.id, source_hash, version, model])
+    def run_id(source: SourceSpec, source_hash: str, version: int, model: str) -> str:
+        identity = json.dumps([source.id, source_hash, version, model])
         return hashlib.sha256(identity.encode()).hexdigest()
 
     def completed(self, run_id: str) -> dict | None:
@@ -103,27 +126,40 @@ class Store:
             row = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             return self.run_view(row) if row else None
 
-    def record(self, spec: dict, scene: Scene, spaces: list[Space], result: Replay) -> dict:
+    def record(self, spec: dict, source: SourceSpec, spaces: list[Space], result: Replay) -> dict:
         completed_at = datetime.now(UTC)
+        total_frames = len(result.raw)
         latest = next(
             (
                 i
-                for i in reversed(range(FRAMES))
+                for i in reversed(range(total_frames))
                 if any(reading.state != "UNKNOWN" for reading in result.raw[i].values())
             ),
             None,
         )
-        as_of = None if latest is None else completed_at - timedelta(seconds=(FRAMES - 1 - latest) / FPS)
+        as_of = (
+            None
+            if latest is None
+            else completed_at - timedelta(seconds=(total_frames - 1 - latest) / max(0.1, source.fps))
+        )
         final = [
             {"spaceId": bay, "state": reading.state, "confidence": reading.confidence, "reason": reading.reason}
             for bay, reading in result.smooth[-1].items()
         ]
-        report = score(scene, spaces, result)
+        expected_spaces = [Space.model_validate(item) for item in source.suggested_spaces]
+        report = score(
+            source.annotations,
+            spaces,
+            expected_spaces,
+            result,
+            fps=source.fps,
+            condition=source.condition,
+        )
         perf = {
             key: round(float(np.percentile(result.frame_ms, n)), 3) for key, n in (("p50Ms", 50), ("p95Ms", 95))
         }
         with self.connection(write=True) as db:
-            current = self.current(db, scene)
+            current = self.current(db, source)
             if current["configVersion"] != spec["configVersion"]:
                 raise ParkingError("calibration_conflict")
             existing = db.execute("SELECT * FROM runs WHERE run_id = ?", (spec["runId"],)).fetchone()
@@ -132,12 +168,14 @@ class Store:
             if db.execute("SELECT COUNT(*) FROM runs").fetchone()[0] >= 512:
                 raise ParkingError("run_limit")
             db.execute(
-                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO runs (run_id, camera, version, source, source_hash, model, "
+                "started_at, completed_at, as_of, final_spaces, evaluation, performance, "
+                "frame_count, fps, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     spec["runId"],
-                    camera(scene),
+                    source.camera,
                     spec["configVersion"],
-                    scene.id,
+                    source.id,
                     spec["sourceHash"],
                     spec["modelVersion"],
                     spec["startedAtUtc"],
@@ -146,6 +184,10 @@ class Store:
                     json.dumps(final),
                     json.dumps(report),
                     json.dumps(perf),
+                    total_frames,
+                    source.fps,
+                    source.width,
+                    source.height,
                 ),
             )
             db.executemany(
@@ -180,15 +222,19 @@ class Store:
             "total": len(spaces),
             **totals(spaces),
             "performance": json.loads(row["performance"]),
+            "frameCount": row["frame_count"],
+            "fps": row["fps"],
+            "width": row["width"],
+            "height": row["height"],
         }
 
-    def occupancy(self, scene: Scene) -> dict:
+    def occupancy(self, source: SourceSpec) -> dict:
         with self.connection() as db:
-            cfg = self.current(db, scene)
+            cfg = self.current(db, source)
             row = db.execute(
                 "SELECT * FROM runs WHERE source = ? AND version = ? "
                 "ORDER BY completed_at DESC, run_id DESC LIMIT 1",
-                (scene.id, cfg["configVersion"]),
+                (source.id, cfg["configVersion"]),
             ).fetchone()
         run = self.run_view(row) if row else None
         as_of = run["asOf"] if run else None
@@ -212,7 +258,7 @@ class Store:
             else run["spaces"]
         )
         return {
-            "sourceId": scene.id,
+            "sourceId": source.id,
             "configVersion": cfg["configVersion"],
             "asOf": as_of,
             "stale": stale,
@@ -223,10 +269,10 @@ class Store:
             **totals(spaces),
         }
 
-    def history(self, scene: Scene) -> list[dict]:
+    def history(self, source: SourceSpec) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
-                "SELECT * FROM runs WHERE source = ? ORDER BY completed_at DESC, run_id DESC LIMIT 30", (scene.id,)
+                "SELECT * FROM runs WHERE source = ? ORDER BY completed_at DESC, run_id DESC LIMIT 30", (source.id,)
             )
             return [self.run_view(row) for row in rows]
 
@@ -286,11 +332,13 @@ class Store:
 
 def event_view(event: sqlite3.Row, run: sqlite3.Row) -> dict:
     frame, bay = event["frame"], event["space_id"]
-    at = datetime.fromisoformat(run["completed_at"]) - timedelta(seconds=(FRAMES - 1 - frame) / FPS)
+    total_frames = max(1, int(run["frame_count"]))
+    fps = float(run["fps"]) if float(run["fps"]) > 0 else 1.0
+    at = datetime.fromisoformat(run["completed_at"]) - timedelta(seconds=(total_frames - 1 - frame) / fps)
     return {
         "eventId": f"{run['run_id']}:{frame}:{bay}",
         "frame": frame,
-        "seconds": frame / FPS,
+        "seconds": frame / fps,
         "spaceId": bay,
         "state": event["state"],
         "confidence": event["confidence"],

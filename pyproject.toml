@@ -5,6 +5,17 @@ line-length = 115
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not exercise'"
+markers = ["exercise: learning exercises implemented by the reader (excluded from default runs)"]
+
+[tool.mypy]
+python_version = "3.13"
+explicit_package_bases = true
+ignore_missing_imports = true
+warn_unused_ignores = true
+
 [tool.coverage.run]
 branch = true
 source = ["backend"]

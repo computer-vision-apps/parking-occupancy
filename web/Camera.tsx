@@ -43,13 +43,13 @@ export function Camera({ source, frame, spaces, readings, selected }: {
       ctx.fillStyle = stroke
       ctx.fillText(text, point[0] + 7, point[1] + 20)
     }
-  }, [spaces, readings, selected])
+  }, [spaces, readings, selected, source.width, source.height])
 
   return <>
-    <div className="camera">
+    <div className="camera" style={{ aspectRatio: `${source.width} / ${source.height}` }}>
       <img key={path + attempt} src={path + "&previewRetry=" + attempt} alt={t("cameraAlt")}
-        width="480" height="280" onLoad={() => setFailed(false)} onError={() => setFailed(true)} />
-      <canvas ref={overlay} width={480} height={280} aria-hidden="true" />
+        width={source.width} height={source.height} onLoad={() => setFailed(false)} onError={() => setFailed(true)} />
+      <canvas ref={overlay} width={source.width} height={source.height} aria-hidden="true" />
     </div>
     {failed && <div className="notice" role="alert">{t("imageError")}{" "}
       <button type="button" className="quiet" onClick={() => setAttempt(attempt + 1)}>{t("retry")}</button>

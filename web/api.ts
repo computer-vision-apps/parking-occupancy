@@ -2,10 +2,13 @@ import type { Key } from "./content"
 
 export const states = ["OCCUPIED", "FREE", "UNKNOWN"] as const
 export type State = typeof states[number]
-export type Model = "reference-v1" | "crop-exemplars-v1"
+export type Model = string
 export type Polygon = [number, number][]
 export type Space = { spaceId: string; polygon: Polygon }
-export type Source = { id: string; condition: Key; split: string; suggestedSpaces: Space[] }
+export type Source = {
+  id: string; kind: "image" | "video" | "timelapse"; width: number; height: number; frames: number; fps: number
+  condition: string; split: string; attribution?: string | null; suggestedSpaces: Space[]
+}
 export type Catalog = { width: number; height: number; fps: number; frames: number; models: Model[]; sources: Source[] }
 export type Calibration = { sourceId: string; configVersion: number; spaces: Space[] }
 export type BayReading = { spaceId: string; state: State; confidence: number | null; reason: Key }
@@ -16,6 +19,7 @@ export type Occupancy = Counts & {
 export type Run = Counts & {
   runId: string; sourceId: string; sourceHash: string; modelVersion: Model; configVersion: number; completedAtUtc: string
   asOf: string | null; spaces: BayReading[]; performance: { p50Ms: number; p95Ms: number }
+  frameCount?: number; fps?: number; width?: number; height?: number
 }
 export type SpaceEvent = BayReading & { eventId: string; frame: number; seconds: number }
 export type Correction = { frame: number; spaceId: string; label: State; atUtc: string }

@@ -110,6 +110,7 @@
       "crop_features": "Crop classifier evidence",
       "ambiguous_class": "Ambiguous crop features",
       "poor_visibility": "Insufficient visibility",
+      "reference_required": "Empty reference image required",
       "smoothing": "Waiting for consecutive readings",
       "unobserved": "No settled observation",
       "correction": "Review correction",

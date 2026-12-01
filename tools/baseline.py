@@ -1,18 +1,20 @@
-"""Exercise the first acceptance clip independently of the API."""
+"""Exercise the synthetic acceptance clips through standard MP4 decoding."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from backend.analysis import replay
-from backend.fixture import ACCEPTANCE, COVERED, ROOT, Scene, build_clip, load_clip
-from backend.vision import BASELINE, STATES, Space
+from backend.media import decode_video_file
+from backend.vision import STATES, ReferenceAdapter, Space, State
+from tools.fixture import ACCEPTANCE, COVERED, FPS, ROOT, Scene, background, build_clip
 
 
-def run(scene: Scene, folder: Path) -> tuple[list[dict[str, int]], list[tuple[int, tuple[str, ...]]]]:
+def run(scene: Scene, folder: Path) -> tuple[list[dict[str, int]], list[tuple[int, tuple[State, ...]]]]:
     manifest = build_clip(scene, folder)
-    _, frames = load_clip(folder / f"{scene.id}.pkv", manifest["sha256"])
-    spaces = [Space.model_validate(space) for space in manifest["spaces"]]
-    reviewed = replay(scene, spaces, frames, BASELINE)
+    decoded = decode_video_file(folder / manifest["mediaPath"])
+    reference = background(scene)
+    spaces = [Space.model_validate(space) for space in manifest["suggestedSpaces"]]
+    reviewed = replay(decoded.frames, spaces, ReferenceAdapter(), fps=FPS, reference=reference)
     previous = None
     summaries, transitions = [], []
     for index, row in enumerate(reviewed.smooth):

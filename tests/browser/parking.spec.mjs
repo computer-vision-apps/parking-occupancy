@@ -13,7 +13,7 @@ async function tabTo(page, locator) {
   await expect(locator).toBeFocused()
 }
 
-test("keyboard calibration, both models, review, compare, and covered feed", async ({ page, request, baseURL }) => {
+test("keyboard calibration, replay, review, and covered feed", async ({ page, request, baseURL }) => {
   const errors = []
   const foreign = []
   page.on("pageerror", error => { errors.push(error.message); console.log("Page error:", error.stack) })
@@ -57,9 +57,6 @@ test("keyboard calibration, both models, review, compare, and covered feed", asy
   await expect(page.getByRole("slider")).toHaveValue("12")
   await page.getByRole("button", { name: "Record correction" }).click()
   await expect(page.getByText("Review correction recorded.")).toBeVisible()
-  await page.getByLabel("Model", { exact: true }).selectOption("crop-exemplars-v1")
-  await run.click()
-  await expect(page.getByRole("region", { name: "Model comparison for this revision" })).toBeVisible()
   await expect(page.getByRole("region", { name: "Ground truth × estimated state" })).toBeVisible()
   await expect(page.locator(".camera img")).toHaveJSProperty("complete", true)
   await expect.poll(() => page.locator(".camera img").evaluate(img => img.naturalWidth)).toBe(480)
@@ -67,18 +64,17 @@ test("keyboard calibration, both models, review, compare, and covered feed", asy
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.screenshot({ path: "docs/dashboard.png" })
   }
-  // Playwright injects the accessibility probe into the execution context.
   const source = await import("node:fs/promises").then(fs => fs.readFile(axePath, "utf-8"))
   await page.evaluate(source)
   const violations = await page.evaluate(async () => (await window.axe.run({
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
   })).violations.map(({ id, nodes }) => ({ id, targets: nodes.flatMap(node => node.target) })))
   expect(violations).toEqual([])
-  const [hash, current] = await Promise.all([
+  const [runs, current] = await Promise.all([
     request.get(api + "/runs").then(response => response.json()),
     request.get(api + "/occupancy").then(response => response.json()),
   ])
-  expect(hash).toHaveLength(2)
+  expect(runs).toHaveLength(1)
   expect(current.free).toBe(1)
 
   await page.getByLabel("Source clip").selectOption("covered-feed")
@@ -93,40 +89,40 @@ test.describe("narrow touch viewport", () => {
   test.use({ viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true })
 
   test("320 pixel reflow, conflict recovery, unsaved draft and offline status", async ({ page, request }) => {
-  await page.goto("/")
-  page.on("pageerror", error => console.log("Page error:", error.stack))
-  await expect(page.getByRole("spinbutton", { name: "Vertex 1 X" })).toBeVisible()
-  const sourceId = "test-clean-0"
-  await page.getByLabel("Source clip").selectOption(sourceId)
-  const coordinate = page.getByRole("spinbutton", { name: "Vertex 1 X" })
-  await expect(coordinate).toBeVisible()
-  const catalog = await request.get(api + "/catalog").then(response => response.json())
-  const spaces = catalog.sources.find(source => source.id === sourceId).suggestedSpaces
-  const response = await request.post(api + "/spaces", {
-    data: { sourceId, expectedVersion: 0, spaces: spaces.slice(0, 2) },
-  })
-  expect(response.status()).toBe(200)
-  await coordinate.fill("0.17")
-  await page.getByLabel("Source clip").selectOption("three-bay")
-  await expect(coordinate).not.toHaveValue("0.17")
-  await page.getByLabel("Source clip").selectOption(sourceId)
-  await expect(coordinate).toHaveValue("0.17")
-  await page.getByRole("button", { name: "Save calibration" }).click()
-  await expect(page.getByRole("alert")).toContainText("Your draft is still here.")
-  await expect(coordinate).toHaveValue("0.17")
-  await page.getByRole("button", { name: "Check latest revision" }).click()
-  await page.getByRole("button", { name: "Keep draft on revision 1" }).click()
-  await expect(coordinate).toHaveValue("0.17")
-  await page.getByRole("button", { name: "Save calibration" }).click()
-  await expect(page.getByRole("status")).toContainText("Calibration saved as revision 2")
-  await page.getByRole("button", { name: "Run replay" }).click()
-  await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible()
-  await expect(page.getByText("Evaluation labels are available for the sample calibration.")).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
-  await page.context().setOffline(true)
-  await expect(page.getByText("The local parking service is unavailable. Displayed results are historical.")).toBeVisible()
-  await page.context().setOffline(false)
-  await expect(page.getByText("Recent replay", { exact: true })).toBeVisible()
+    await page.goto("/")
+    page.on("pageerror", error => console.log("Page error:", error.stack))
+    await expect(page.getByRole("spinbutton", { name: "Vertex 1 X" })).toBeVisible()
+    const sourceId = "test-clean-0"
+    await page.getByLabel("Source clip").selectOption(sourceId)
+    const coordinate = page.getByRole("spinbutton", { name: "Vertex 1 X" })
+    await expect(coordinate).toBeVisible()
+    const catalog = await request.get(api + "/catalog").then(response => response.json())
+    const spaces = catalog.sources.find(source => source.id === sourceId).suggestedSpaces
+    const response = await request.post(api + "/spaces", {
+      data: { sourceId, expectedVersion: 0, spaces: spaces.slice(0, 2) },
+    })
+    expect(response.status()).toBe(200)
+    await coordinate.fill("0.17")
+    await page.getByLabel("Source clip").selectOption("three-bay")
+    await expect(coordinate).not.toHaveValue("0.17")
+    await page.getByLabel("Source clip").selectOption(sourceId)
+    await expect(coordinate).toHaveValue("0.17")
+    await page.getByRole("button", { name: "Save calibration" }).click()
+    await expect(page.getByRole("alert")).toContainText("Your draft is still here.")
+    await expect(coordinate).toHaveValue("0.17")
+    await page.getByRole("button", { name: "Check latest revision" }).click()
+    await page.getByRole("button", { name: "Keep draft on revision 1" }).click()
+    await expect(coordinate).toHaveValue("0.17")
+    await page.getByRole("button", { name: "Save calibration" }).click()
+    await expect(page.getByRole("status")).toContainText("Calibration saved as revision 2")
+    await page.getByRole("button", { name: "Run replay" }).click()
+    await expect(page.getByRole("heading", { name: "Evaluation" })).toBeVisible()
+    await expect(page.getByText("Evaluation labels are available for the sample calibration.")).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.context().setOffline(true)
+    await expect(page.getByText("The local parking service is unavailable. Displayed results are historical.")).toBeVisible()
+    await page.context().setOffline(false)
+    await expect(page.getByText("Recent replay", { exact: true })).toBeVisible()
   })
 })
 

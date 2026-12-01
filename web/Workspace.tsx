@@ -42,8 +42,8 @@ export function Workspace({ source, catalog, drafts }: {
   const [selected, setSelected] = useState(0)
   const [reviewBay, setReviewBay] = useState("")
   const [view, setView] = useState<"calibration" | "replay">("calibration")
-  const [frame, setFrame] = useState(catalog.frames - 1)
-  const [model, setModel] = useState<Model>("reference-v1")
+  const [frame, setFrame] = useState(Math.max(0, source.frames - 1))
+  const [model, setModel] = useState<Model>(catalog.models[0] ?? "reference-v1")
   const [busy, setBusy] = useState<"save" | "run" | "review" | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [latest, setLatest] = useState<Calibration | null>(null)
@@ -157,7 +157,7 @@ export function Workspace({ source, catalog, drafts }: {
       ])
       setOccupancy(current)
       setHistory(runs)
-      setFrame(catalog.frames - 1)
+      setFrame(Math.max(0, source.frames - 1))
     } catch (error) {
       setNotice({ key: errorKey(error), alert: true })
     } finally { setBusy(null) }
@@ -165,7 +165,7 @@ export function Workspace({ source, catalog, drafts }: {
 
   async function selectRun(id: string) {
     setBusy("review")
-    try { await loadRun(id); setFrame(catalog.frames - 1); setView("replay") }
+    try { await loadRun(id); setFrame(Math.max(0, source.frames - 1)); setView("replay") }
     catch (error) { setNotice({ key: errorKey(error), alert: true }) }
     finally { setBusy(null) }
   }
@@ -181,7 +181,7 @@ export function Workspace({ source, catalog, drafts }: {
     setView("calibration")
   }
 
-  function useVersion(version: Calibration, keep: boolean) {
+  function applyVersion(version: Calibration, keep: boolean) {
     setConfig(version)
     if (keep) drafts.set(source.id, { base: version, draft })
     else {
@@ -216,18 +216,18 @@ export function Workspace({ source, catalog, drafts }: {
         </div>}
         <Camera source={source} frame={frame} spaces={outline} readings={readings}
           selected={preview ? draft[selected]?.spaceId : reviewBay} />
-        <label className="frame-range">
-          <span>{t("runFrame", { frame: frame + 1, max: catalog.frames })}</span>
-          <input type="range" aria-label={t("frameInput")} min={0} max={catalog.frames - 1} value={frame}
+        {source.frames > 1 && <label className="frame-range">
+          <span>{t("runFrame", { frame: frame + 1, max: source.frames })}</span>
+          <input type="range" aria-label={t("frameInput")} min={0} max={source.frames - 1} value={frame}
             onChange={event => setFrame(Number(event.target.value))} />
-        </label>
-        <p className="muted source-note">{t("sourceAttribution")}</p>
+        </label>}
+        <p className="muted source-note">{source.attribution ?? t("sourceAttribution")}</p>
         <ul className="bay-list">
           {(active && !preview ? outline : occupancy.spaces).map(space => {
             const current = occupancy.spaces.find(entry => entry.spaceId === space.spaceId)
             return <li key={space.spaceId}><span>{t("bay", { space: space.spaceId })}</span>
               <StateMark state={readings[space.spaceId] ?? (networkError ? "UNKNOWN" : current?.state ?? "UNKNOWN")} />
-              {!preview && frame === catalog.frames - 1 && active?.detail.spaces.find(
+              {!preview && frame === source.frames - 1 && active?.detail.spaces.find(
                 item => item.spaceId === space.spaceId && item.confidence !== null
               )?.confidence !== undefined && <small className="muted">{t("confidence")}{" "}
                 {percent(active.detail.spaces.find(item => item.spaceId === space.spaceId)?.confidence ?? 0)}
@@ -239,8 +239,8 @@ export function Workspace({ source, catalog, drafts }: {
           <div className="model-control">
             <label htmlFor="model-select">{t("inference")}</label>
             <select id="model-select" value={model} disabled={!!busy} onChange={event => {
-            setModel(catalog.models.find(value => value === event.target.value) ?? "reference-v1")
-          }}>{catalog.models.map(value => <option key={value} value={value}>{t(value)}</option>)}</select>
+            setModel(catalog.models.find(value => value === event.target.value) ?? (catalog.models[0] ?? "reference-v1"))
+          }}>{catalog.models.map(value => <option key={value} value={value}>{t(value as Key)}</option>)}</select>
           </div>
           <button type="button" disabled={!!busy || dirty || !savedConfig.configVersion} onClick={() => void runClip()}>
             {t(busy === "run" ? "working" : "run")}</button>
@@ -270,8 +270,8 @@ export function Workspace({ source, catalog, drafts }: {
         {latest && <div className="notice">
           <p>{t("serverVersion", { version: latest.configVersion, bays: latest.spaces.map(s => s.spaceId).join(", ") })}</p>
           <div className="actions">
-            <button type="button" className="quiet" onClick={() => useVersion(latest, false)}>{t("useLatest")}</button>
-            <button type="button" className="quiet" onClick={() => useVersion(latest, true)}>
+            <button type="button" className="quiet" onClick={() => applyVersion(latest, false)}>{t("useLatest")}</button>
+            <button type="button" className="quiet" onClick={() => applyVersion(latest, true)}>
               {t("keepDraft", { version: latest.configVersion })}</button>
           </div>
         </div>}
@@ -284,7 +284,7 @@ export function Workspace({ source, catalog, drafts }: {
           <label>{t("currentRun")}<select value={active.detail.runId} disabled={!!busy}
             onChange={event => void selectRun(event.target.value)}>
             {history.map(item => <option key={item.runId} value={item.runId}>{t("runOption", {
-              model: t(item.modelVersion), version: item.configVersion, time: formattedTime(item.completedAtUtc),
+              model: t(item.modelVersion as Key), version: item.configVersion, time: formattedTime(item.completedAtUtc),
             })}</option>)}
           </select></label>
           <div><strong>{t("snapshot")}</strong><p>{t("snapshotCounts", {
@@ -295,6 +295,6 @@ export function Workspace({ source, catalog, drafts }: {
       </> : <p className="muted">{t("historyEmpty")}</p>}
     </section>
     {active && <Review key={active.detail.runId} detail={active.detail} evidence={active.evaluation}
-      frame={frame} frameFps={catalog.fps} selectedBay={reviewBay} selectBay={setReviewBay} jump={jump} reload={loadRun} />}
+      frame={frame} frameFps={source.fps} selectedBay={reviewBay} selectBay={setReviewBay} jump={jump} reload={loadRun} />}
   </>
 }

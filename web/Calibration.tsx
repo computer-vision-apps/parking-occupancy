@@ -25,9 +25,13 @@ export function CalibrationEditor({ draft, selected, select, update, disabled }:
   }
 
   function addBay() {
-    const pool = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")
-    const nextId = pool.find(letter => !draft.some(item => item.spaceId === letter))
-    if (!nextId) return
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")
+    let nextId = letters.find(letter => !draft.some(item => item.spaceId === letter))
+    if (!nextId) {
+      let n = 1
+      while (draft.some(item => item.spaceId === `B${n}`)) n += 1
+      nextId = `B${n}`
+    }
     update([...draft, { spaceId: nextId, polygon: [["0.12", "0.25"], ["0.3", "0.25"],
       ["0.3", "0.72"], ["0.12", "0.72"]] }])
     select(draft.length)
@@ -70,7 +74,7 @@ export function CalibrationEditor({ draft, selected, select, update, disabled }:
       </div>
     </> : <p className="muted">{t("emptyDraft")}</p>}
     <div className="actions">
-      <button type="button" className="quiet" onClick={addBay} disabled={draft.length >= 16}>{t("addBay")}</button>
+      <button type="button" className="quiet" onClick={addBay} disabled={draft.length >= 256}>{t("addBay")}</button>
       <button type="button" className="quiet" onClick={removeBay} disabled={!bay}>{t("removeBay")}</button>
     </div>
   </fieldset>
