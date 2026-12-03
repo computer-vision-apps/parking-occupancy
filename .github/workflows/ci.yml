@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "v2/**"]
+    branches: [main, "v2/**", "v3/**"]
   pull_request:
     branches: [main]
 
@@ -65,6 +65,9 @@ jobs:
 
       - name: Install Node dependencies
         run: npm ci
+
+      - name: Check browser-test configuration
+        run: npm run test:config
 
       - name: Typecheck TypeScript
         run: npm run typecheck

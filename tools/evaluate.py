@@ -3,6 +3,7 @@
 import ctypes
 import json
 import platform
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
@@ -109,7 +110,18 @@ def evaluate(output: Path) -> dict:
 
 
 def peak_working_set() -> float | None:
-    if platform.system() != "Windows":
+    """Peak resident memory of this process in MiB, or None where the platform offers no counter."""
+    if sys.platform == "win32":
+        return _peak_working_set_windows()
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # Linux reports kibibytes; macOS reports bytes.
+    return round(peak / (1048576 if sys.platform == "darwin" else 1024), 1)
+
+
+def _peak_working_set_windows() -> float | None:
+    if sys.platform != "win32":
         return None
 
     class ProcessMemoryCounters(ctypes.Structure):
