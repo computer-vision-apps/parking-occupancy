@@ -17,6 +17,10 @@ from backend.vision import STATES, Space, validate_spaces
 
 ROOT = Path(__file__).resolve().parents[1]
 FRESH_SECONDS = 30
+LOCAL_OWNER = "local"
+OWNER_RUN_LIMIT = 512
+GLOBAL_RUN_LIMIT = 2048
+SCHEMA_VERSION = 3
 
 
 class ParkingError(Exception):
@@ -58,15 +62,22 @@ def totals(spaces: list[dict]) -> dict[str, int]:
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        with self.connection() as db:
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Apply pending numbered migrations. Tables are rebuilt, so foreign keys are off on this connection."""
+        db = sqlite3.connect(self.path, timeout=2, isolation_level=None)
+        try:
+            db.execute("PRAGMA foreign_keys = OFF")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                db.executescript((ROOT / "migrations" / "001.sql").read_text(encoding="utf-8"))
-                db.executescript((ROOT / "migrations" / "002.sql").read_text(encoding="utf-8"))
-            elif version == 1:
-                db.executescript((ROOT / "migrations" / "002.sql").read_text(encoding="utf-8"))
-            elif version != 2:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError("unsupported_database_version")
+            for number in range(version + 1, SCHEMA_VERSION + 1):
+                db.executescript((ROOT / "migrations" / f"{number:03d}.sql").read_text(encoding="utf-8"))
+            if db.execute("PRAGMA foreign_key_check").fetchall():
+                raise RuntimeError("database_integrity_check_failed")
+        finally:
+            db.close()
 
     @contextmanager
     def connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
@@ -83,25 +94,47 @@ class Store:
         finally:
             db.close()
 
-    def get_uploaded_source(self, source_id: str, upload_root: Path) -> SourceSpec | None:
+    def get_uploaded_source(self, owner: str, source_id: str, upload_root: Path) -> SourceSpec | None:
         with self.connection() as db:
-            row = db.execute("SELECT * FROM sources WHERE source_id = ? AND is_upload = 1", (source_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM sources WHERE source_id = ? AND is_upload = 1 AND owner = ?", (source_id, owner)
+            ).fetchone()
         return self._row_to_source(row, upload_root) if row else None
 
-    def list_uploaded_sources(self, upload_root: Path) -> list[SourceSpec]:
+    def list_uploaded_sources(self, owner: str, upload_root: Path) -> list[SourceSpec]:
         with self.connection() as db:
-            rows = db.execute("SELECT * FROM sources WHERE is_upload = 1 ORDER BY created_at DESC").fetchall()
+            rows = db.execute(
+                "SELECT * FROM sources WHERE is_upload = 1 AND owner = ? ORDER BY created_at DESC", (owner,)
+            ).fetchall()
         out: list[SourceSpec] = []
         for row in rows:
             if spec := self._row_to_source(row, upload_root):
                 out.append(spec)
         return out
 
+    def count_uploads(self) -> int:
+        with self.connection() as db:
+            return int(db.execute("SELECT COUNT(*) FROM sources WHERE is_upload = 1").fetchone()[0])
+
+    def evict_oldest_uploads(self, owner: str, *, keep: int) -> list[str]:
+        """Delete this owner's oldest uploads (with their runs and calibrations) beyond `keep`; others are untouched."""
+        with self.connection(write=True) as db:
+            rows = db.execute(
+                "SELECT source_id, camera FROM sources WHERE is_upload = 1 AND owner = ? "
+                "ORDER BY created_at DESC, source_id DESC",
+                (owner,),
+            ).fetchall()
+            doomed = rows[max(0, keep):]
+            for row in doomed:
+                db.execute("DELETE FROM runs WHERE owner = ? AND source = ?", (owner, row["source_id"]))
+                db.execute("DELETE FROM calibrations WHERE owner = ? AND camera = ?", (owner, row["camera"]))
+                db.execute("DELETE FROM sources WHERE source_id = ? AND owner = ?", (row["source_id"], owner))
+        return [row["source_id"] for row in doomed]
+
     def purge_expired(
         self,
         *,
         max_age_seconds: int,
-        max_uploads: int | None = None,
         now: datetime | None = None,
     ) -> list[str]:
         """Delete expired upload sources, runs older than TTL, and orphan calibrations."""
@@ -117,16 +150,6 @@ class Store:
             removed_ids = [r["source_id"] for r in expired]
             removed_cams = {r["camera"] for r in expired}
 
-            if max_uploads is not None and max_uploads >= 0:
-                keep_rows = db.execute(
-                    "SELECT source_id, camera FROM sources WHERE is_upload = 1 ORDER BY created_at DESC"
-                ).fetchall()
-                seen = set(removed_ids)
-                remaining = [r for r in keep_rows if r["source_id"] not in seen]
-                for extra in remaining[max_uploads:]:
-                    removed_ids.append(extra["source_id"])
-                    removed_cams.add(extra["camera"])
-
             if removed_ids:
                 marks = ",".join("?" for _ in removed_ids)
                 db.execute(f"DELETE FROM runs WHERE source IN ({marks})", removed_ids)
@@ -137,19 +160,19 @@ class Store:
                 cam_marks = ",".join("?" for _ in removed_cams)
                 db.execute(
                     f"DELETE FROM calibrations WHERE camera IN ({cam_marks}) "
-                    "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.camera = calibrations.camera "
-                    "AND r.version = calibrations.version)",
+                    "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.owner = calibrations.owner "
+                    "AND r.camera = calibrations.camera AND r.version = calibrations.version)",
                     list(removed_cams),
                 )
             db.execute(
                 "DELETE FROM calibrations WHERE created_at <= ? "
-                "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.camera = calibrations.camera "
-                "AND r.version = calibrations.version)",
+                "AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.owner = calibrations.owner "
+                "AND r.camera = calibrations.camera AND r.version = calibrations.version)",
                 (cutoff_iso,),
             )
         return removed_ids
 
-    def save_uploaded_source(self, spec: SourceSpec, upload_root: Path) -> None:
+    def save_uploaded_source(self, owner: str, spec: SourceSpec, upload_root: Path) -> None:
         root = upload_root.resolve()
         if spec.kind == "timelapse" and spec.frame_paths:
             stored_paths = [p.resolve().relative_to(root).as_posix() for p in spec.frame_paths]
@@ -160,8 +183,8 @@ class Store:
             db.execute(
                 "INSERT OR REPLACE INTO sources "
                 "(source_id, camera, kind, width, height, fps, frame_count, media_path, "
-                "source_hash, attribution, is_upload, created_at, expires_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                "source_hash, attribution, is_upload, created_at, expires_at, owner) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
                 (
                     spec.id,
                     spec.camera,
@@ -175,6 +198,7 @@ class Store:
                     spec.attribution,
                     utc_now(),
                     spec.expires_at,
+                    owner,
                 ),
             )
 
@@ -212,10 +236,10 @@ class Store:
         )
 
     @staticmethod
-    def current(db: sqlite3.Connection, source: SourceSpec) -> dict:
+    def current(db: sqlite3.Connection, owner: str, source: SourceSpec) -> dict:
         row = db.execute(
-            "SELECT version, spaces FROM calibrations WHERE camera = ? ORDER BY version DESC LIMIT 1",
-            (source.camera,),
+            "SELECT version, spaces FROM calibrations WHERE owner = ? AND camera = ? ORDER BY version DESC LIMIT 1",
+            (owner, source.camera),
         ).fetchone()
         return {
             "sourceId": source.id,
@@ -223,14 +247,14 @@ class Store:
             "spaces": json.loads(row["spaces"]) if row else [],
         }
 
-    def calibration(self, source: SourceSpec) -> dict:
+    def calibration(self, owner: str, source: SourceSpec) -> dict:
         with self.connection() as db:
-            return self.current(db, source)
+            return self.current(db, owner, source)
 
-    def save(self, source: SourceSpec, expected: int, spaces: list[Space]) -> dict:
+    def save(self, owner: str, source: SourceSpec, expected: int, spaces: list[Space]) -> dict:
         validate_spaces(spaces, source.width, source.height)
         with self.connection(write=True) as db:
-            current = self.current(db, source)
+            current = self.current(db, owner, source)
             if expected != current["configVersion"]:
                 raise ParkingError("calibration_conflict")
             payload = [space.model_dump() for space in sorted(spaces, key=lambda item: item.spaceId)]
@@ -239,22 +263,22 @@ class Store:
             if expected >= 256:
                 raise ParkingError("calibration_limit")
             db.execute(
-                "INSERT INTO calibrations VALUES (?, ?, ?, ?)",
-                (source.camera, expected + 1, json.dumps(payload), utc_now()),
+                "INSERT INTO calibrations (owner, camera, version, spaces, created_at) VALUES (?, ?, ?, ?, ?)",
+                (owner, source.camera, expected + 1, json.dumps(payload), utc_now()),
             )
-            return self.current(db, source)
+            return self.current(db, owner, source)
 
     @staticmethod
-    def run_id(source: SourceSpec, source_hash: str, version: int, model: str) -> str:
-        identity = json.dumps([source.id, source_hash, version, model])
+    def run_id(owner: str, source: SourceSpec, source_hash: str, version: int, model: str) -> str:
+        identity = json.dumps([owner, source.id, source_hash, version, model])
         return hashlib.sha256(identity.encode()).hexdigest()
 
-    def completed(self, run_id: str) -> dict | None:
+    def completed(self, owner: str, run_id: str) -> dict | None:
         with self.connection() as db:
-            row = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM runs WHERE run_id = ? AND owner = ?", (run_id, owner)).fetchone()
             return self.run_view(row) if row else None
 
-    def record(self, spec: dict, source: SourceSpec, spaces: list[Space], result: Replay) -> dict:
+    def record(self, owner: str, spec: dict, source: SourceSpec, spaces: list[Space], result: Replay) -> dict:
         completed_at = datetime.now(UTC)
         total_frames = len(result.raw)
         latest = next(
@@ -287,20 +311,25 @@ class Store:
             key: round(float(np.percentile(result.frame_ms, n)), 3) for key, n in (("p50Ms", 50), ("p95Ms", 95))
         }
         with self.connection(write=True) as db:
-            current = self.current(db, source)
+            current = self.current(db, owner, source)
             if current["configVersion"] != spec["configVersion"]:
                 raise ParkingError("calibration_conflict")
-            existing = db.execute("SELECT * FROM runs WHERE run_id = ?", (spec["runId"],)).fetchone()
+            existing = db.execute(
+                "SELECT * FROM runs WHERE run_id = ? AND owner = ?", (spec["runId"], owner)
+            ).fetchone()
             if existing:
                 return self.run_view(existing)
-            if db.execute("SELECT COUNT(*) FROM runs").fetchone()[0] >= 512:
+            if db.execute("SELECT COUNT(*) FROM runs WHERE owner = ?", (owner,)).fetchone()[0] >= OWNER_RUN_LIMIT:
+                raise ParkingError("run_limit")
+            if db.execute("SELECT COUNT(*) FROM runs").fetchone()[0] >= GLOBAL_RUN_LIMIT:
                 raise ParkingError("run_limit")
             db.execute(
-                "INSERT INTO runs (run_id, camera, version, source, source_hash, model, "
+                "INSERT INTO runs (run_id, owner, camera, version, source, source_hash, model, "
                 "started_at, completed_at, as_of, final_spaces, evaluation, performance, "
-                "frame_count, fps, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "frame_count, fps, width, height) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     spec["runId"],
+                    owner,
                     source.camera,
                     spec["configVersion"],
                     source.id,
@@ -356,13 +385,13 @@ class Store:
             "height": row["height"],
         }
 
-    def occupancy(self, source: SourceSpec) -> dict:
+    def occupancy(self, owner: str, source: SourceSpec) -> dict:
         with self.connection() as db:
-            cfg = self.current(db, source)
+            cfg = self.current(db, owner, source)
             row = db.execute(
-                "SELECT * FROM runs WHERE source = ? AND version = ? "
+                "SELECT * FROM runs WHERE owner = ? AND source = ? AND version = ? "
                 "ORDER BY completed_at DESC, run_id DESC LIMIT 1",
-                (source.id, cfg["configVersion"]),
+                (owner, source.id, cfg["configVersion"]),
             ).fetchone()
         run = self.run_view(row) if row else None
         as_of = run["asOf"] if run else None
@@ -397,16 +426,17 @@ class Store:
             **totals(spaces),
         }
 
-    def history(self, source: SourceSpec) -> list[dict]:
+    def history(self, owner: str, source: SourceSpec) -> list[dict]:
         with self.connection() as db:
             rows = db.execute(
-                "SELECT * FROM runs WHERE source = ? ORDER BY completed_at DESC, run_id DESC LIMIT 30", (source.id,)
+                "SELECT * FROM runs WHERE owner = ? AND source = ? ORDER BY completed_at DESC, run_id DESC LIMIT 30",
+                (owner, source.id),
             )
             return [self.run_view(row) for row in rows]
 
-    def details(self, run_id: str, *, evaluate: bool = False) -> dict:
+    def details(self, owner: str, run_id: str, *, evaluate: bool = False) -> dict:
         with self.connection() as db:
-            row = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM runs WHERE run_id = ? AND owner = ?", (run_id, owner)).fetchone()
             if row is None:
                 raise ParkingError("run_not_found", 404)
             if evaluate:
@@ -418,7 +448,8 @@ class Store:
                     **json.loads(row["evaluation"]),
                 }
             spaces = db.execute(
-                "SELECT spaces FROM calibrations WHERE camera = ? AND version = ?", (row["camera"], row["version"])
+                "SELECT spaces FROM calibrations WHERE owner = ? AND camera = ? AND version = ?",
+                (owner, row["camera"], row["version"]),
             ).fetchone()
             events = [
                 event_view(event, row)
@@ -441,8 +472,10 @@ class Store:
                 "corrections": corrections,
             }
 
-    def correct(self, run_id: str, frame: int, space_id: str, label: str) -> dict:
+    def correct(self, owner: str, run_id: str, frame: int, space_id: str, label: str) -> dict:
         with self.connection(write=True) as db:
+            if not db.execute("SELECT 1 FROM runs WHERE run_id = ? AND owner = ?", (run_id, owner)).fetchone():
+                raise ParkingError("run_not_found", 404)
             if not db.execute(
                 "SELECT 1 FROM state_events WHERE run_id = ? AND space_id = ? LIMIT 1", (run_id, space_id)
             ).fetchone():

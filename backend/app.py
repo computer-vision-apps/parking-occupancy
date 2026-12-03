@@ -24,12 +24,13 @@ from backend.analysis import CpuBudgetExceeded, replay
 from backend.benchmarks import load_benchmark_bundle, resolve_failure_image
 from backend.boundary import LocalBoundary
 from backend.demo_guard import (
-    DEFAULT_DEMO_MAX_UPLOADS,
     SlidingWindowRateLimiter,
     cleanup_upload_files,
     demo_cpu_cap_seconds,
     demo_heavy_rpm,
+    demo_max_uploads,
     demo_ttl_seconds,
+    demo_uploads_per_visitor,
     expires_at_iso,
     is_demo_mode,
 )
@@ -48,6 +49,7 @@ from backend.models import ModelRegistry
 from backend.storage import ROOT, ParkingError, SourceSpec, Store, utc_now
 from backend.uploads import ingest_uploaded_files
 from backend.vision import Space, State
+from backend.visitors import VisitorScope
 
 DATA = ROOT / ".parking"
 UPLOADS = DATA / "uploads"
@@ -167,10 +169,7 @@ def purge_demo_if_needed(server: FastAPI) -> None:
         return
     ttl = getattr(server.state, "demo_ttl", 900)
     up_dir = getattr(server.state, "uploads_dir", uploads_dir())
-    removed = server.state.store.purge_expired(
-        max_age_seconds=ttl,
-        max_uploads=DEFAULT_DEMO_MAX_UPLOADS,
-    )
+    removed = server.state.store.purge_expired(max_age_seconds=ttl)
     cleanup_upload_files(up_dir, removed, ttl)
 
 
@@ -216,12 +215,18 @@ async def lifespan(server: FastAPI):
 app = FastAPI(
     title="Parking Occupancy Vision", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
 )
+app.add_middleware(VisitorScope)
 app.add_middleware(LocalBoundary)
 processing = BoundedSemaphore(1)
 
 
 def store(request: Request) -> Store:
     return request.app.state.store
+
+
+def owner(request: Request) -> str:
+    """The visitor that owns this request's uploads, calibrations and runs."""
+    return request.scope["parking_owner"]
 
 
 def registry(request: Request) -> ModelRegistry:
@@ -243,7 +248,7 @@ def admission(request: Request | None = None):
 
 def all_sources(request: Request) -> list[SourceSpec]:
     up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
-    uploaded = store(request).list_uploaded_sources(up_dir)
+    uploaded = store(request).list_uploaded_sources(owner(request), up_dir)
     catalog_items = list(request.app.state.sources.values())
     return [*uploaded, *catalog_items]
 
@@ -256,13 +261,13 @@ def get_source(request: Request, lot_id: str, source_id: str | None = None) -> S
     if source_id is None:
         if catalog_sources:
             return next(iter(catalog_sources.values()))
-        uploaded = store(request).list_uploaded_sources(up_dir)
+        uploaded = store(request).list_uploaded_sources(owner(request), up_dir)
         if not uploaded:
             raise ParkingError("source_not_found", 404)
         return uploaded[0]
     if spec := catalog_sources.get(source_id):
         return spec
-    if up_spec := store(request).get_uploaded_source(source_id, up_dir):
+    if up_spec := store(request).get_uploaded_source(owner(request), source_id, up_dir):
         return up_spec
     raise ParkingError("source_not_found", 404)
 
@@ -408,10 +413,18 @@ async def upload_media(lot_id: str, request: Request, files: list[UploadFile] = 
     )
     expires_at = expires_at_iso(ttl_sec) if demo else None
     up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
+    visitor, repository = owner(request), store(request)
+    per_visitor = demo_uploads_per_visitor()
+    if demo and repository.count_uploads() >= demo_max_uploads():
+        if len(repository.list_uploaded_sources(visitor, up_dir)) < per_visitor:
+            raise ParkingError("demo_capacity", 429)
     ctx = nullcontext() if demo else admission(request)
     with ctx:
         spec = await ingest_uploaded_files(files, up_dir, bounds=bounds, expires_at=expires_at)
-        store(request).save_uploaded_source(spec, up_dir)
+        repository.save_uploaded_source(visitor, spec, up_dir)
+        if demo:
+            evicted = repository.evict_oldest_uploads(visitor, keep=per_visitor)
+            cleanup_upload_files(up_dir, evicted, ttl_sec)
         purge_demo_if_needed(request.app)
         return {"source": _source_summary(spec)}
 
@@ -430,7 +443,7 @@ def import_layout(lot_id: str, body: LayoutImportWrite, request: Request):
 @app.get(PREFIX + "/layouts/export")
 def export_layout(lot_id: str, request: Request, sourceId: SOURCE | None = None):
     spec = get_source(request, lot_id, sourceId)
-    config = store(request).calibration(spec)
+    config = store(request).calibration(owner(request), spec)
     spaces = [Space.model_validate(item) for item in config["spaces"]]
     payload = export_json_layout(spaces, source_id=spec.id)
     safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", spec.id)[:40]
@@ -465,12 +478,14 @@ def frame_image(lot_id: str, frame: FRAME, request: Request, sourceId: SOURCE | 
 
 @app.get(PREFIX + "/spaces")
 def spaces_for(lot_id: str, request: Request, sourceId: SOURCE | None = None):
-    return store(request).calibration(get_source(request, lot_id, sourceId))
+    return store(request).calibration(owner(request), get_source(request, lot_id, sourceId))
 
 
 @app.post(PREFIX + "/spaces")
 def save_spaces(lot_id: str, body: SpaceWrite, request: Request):
-    return store(request).save(get_source(request, lot_id, body.sourceId), body.expectedVersion, body.spaces)
+    return store(request).save(
+        owner(request), get_source(request, lot_id, body.sourceId), body.expectedVersion, body.spaces
+    )
 
 
 @app.post(PREFIX + "/runs")
@@ -482,7 +497,8 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
         raise ParkingError("invalid_request", 422)
     repository = store(request)
     with admission(request):
-        config = repository.calibration(spec)
+        visitor = owner(request)
+        config = repository.calibration(visitor, spec)
         version = config["configVersion"]
         if not version:
             raise ParkingError("calibration_required")
@@ -490,13 +506,14 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
             raise ParkingError("calibration_conflict")
         started_at = utc_now()
         source_hash, frames, reference = decode_source_media(spec)
-        run_id = repository.run_id(spec, source_hash, version, body.modelVersion)
-        if existing := repository.completed(run_id):
+        run_id = repository.run_id(visitor, spec, source_hash, version, body.modelVersion)
+        if existing := repository.completed(visitor, run_id):
             return existing
         spaces = [Space.model_validate(item) for item in config["spaces"]]
         cpu_cap = getattr(request.app.state, "demo_cpu_cap", 15.0) if getattr(request.app.state, "demo", False) else None
         result = replay(frames, spaces, adapter, fps=spec.fps, reference=reference, cpu_budget_seconds=cpu_cap)
         return repository.record(
+            visitor,
             {
                 "runId": run_id,
                 "sourceHash": source_hash,
@@ -512,26 +529,26 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
 
 @app.get(PREFIX + "/occupancy")
 def occupancy(lot_id: str, request: Request, sourceId: SOURCE | None = None):
-    return store(request).occupancy(get_source(request, lot_id, sourceId))
+    return store(request).occupancy(owner(request), get_source(request, lot_id, sourceId))
 
 
 @app.get(PREFIX + "/runs")
 def history(lot_id: str, request: Request, sourceId: SOURCE | None = None):
-    return store(request).history(get_source(request, lot_id, sourceId))
+    return store(request).history(owner(request), get_source(request, lot_id, sourceId))
 
 
 @app.get(RUN)
 def details(lot_id: str, run_id: RunId, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    return store(request).details(run_id)
+    return store(request).details(owner(request), run_id)
 
 
 @app.get(RUN + "/evaluation")
 def evaluation(lot_id: str, run_id: RunId, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    return store(request).details(run_id, evaluate=True)
+    return store(request).details(owner(request), run_id, evaluate=True)
 
 
 @app.get(PREFIX + "/evaluation/real")
@@ -550,7 +567,7 @@ def failure_image(filename: str):
 def correct(lot_id: str, run_id: RunId, body: ReviewWrite, request: Request):
     if lot_id != "demo":
         raise ParkingError("lot_not_found", 404)
-    return store(request).correct(run_id, body.frame, body.spaceId, body.label)
+    return store(request).correct(owner(request), run_id, body.frame, body.spaceId, body.label)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

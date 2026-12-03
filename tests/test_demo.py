@@ -154,7 +154,7 @@ def test_demo_ttl_cleanup_and_cpu_budget(tmp_path: Path):
         assert sid in removed
         cleanup_upload_files(tmp_path / "uploads", removed, 60)
         assert not up_folder.exists()
-        assert store.get_uploaded_source(sid, tmp_path / "uploads") is None
+        assert store.count_uploads() == 0
 
     # CPU budget enforcement during replay
     frames = [np.zeros((120, 160, 3), dtype=np.uint8) for _ in range(10)]

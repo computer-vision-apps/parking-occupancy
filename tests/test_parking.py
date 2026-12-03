@@ -594,7 +594,7 @@ class DomainTest(unittest.TestCase):
             conn.close()
             store = Store(db_path)
             with store.connection(write=True) as db:
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
                 db.execute("INSERT INTO state_events VALUES ('r1', 120, 'A', 'OCCUPIED', 0.9, 'foreground')")
                 db.execute("INSERT INTO corrections VALUES ('r1', 120, 'A', 'FREE', '2026-01-01T00:00:02Z')")
 
@@ -607,11 +607,11 @@ class DomainTest(unittest.TestCase):
             decoded = decode_video_file(spec.media_path)
             ref = background(ACCEPTANCE)
             spaces = [Space.model_validate(space) for space in DEFAULT_SPACES]
-            store.save(spec, 0, spaces)
+            store.save("local", spec, 0, spaces)
             result = replay(decoded.frames, spaces, ReferenceAdapter(), fps=FPS, reference=ref)
-            store.save(spec, 1, spaces[:-1])
+            store.save("local", spec, 1, spaces[:-1])
             with self.assertRaisesRegex(ParkingError, "calibration_conflict"):
-                store.record({"configVersion": 1, "runId": "r" * 64, "sourceHash": "h", "modelVersion": BASELINE, "startedAtUtc": "2026-01-01T00:00:00Z"}, spec, spaces, result)
+                store.record("local", {"configVersion": 1, "runId": "r" * 64, "sourceHash": "h", "modelVersion": BASELINE, "startedAtUtc": "2026-01-01T00:00:00Z"}, spec, spaces, result)
             with store.connection() as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM state_events").fetchone()[0], 0)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)

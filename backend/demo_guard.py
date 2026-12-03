@@ -18,6 +18,7 @@ DEFAULT_DEMO_CPU_SECONDS = 15.0
 DEFAULT_DEMO_HEAVY_RPM = 12
 DEFAULT_DEMO_GENERAL_RPM = 90
 DEFAULT_DEMO_MAX_UPLOADS = 12
+DEFAULT_DEMO_UPLOADS_PER_VISITOR = 3
 LOCAL_BIND_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
@@ -69,6 +70,25 @@ def demo_heavy_rpm(environ: Mapping[str, str] | None = None) -> int:
     except ValueError:
         parsed = DEFAULT_DEMO_HEAVY_RPM
     return max(1, min(300, parsed))
+
+
+def _bounded_int(name: str, default: int, low: int, high: int, environ: Mapping[str, str] | None) -> int:
+    env = os.environ if environ is None else environ
+    try:
+        parsed = int(env.get(name, str(default)).strip())
+    except ValueError:
+        parsed = default
+    return max(low, min(high, parsed))
+
+
+def demo_max_uploads(environ: Mapping[str, str] | None = None) -> int:
+    """Total uploads the whole demo holds at once; a full demo refuses new uploads rather than evict visitors."""
+    return _bounded_int("PARKING_DEMO_MAX_UPLOADS", DEFAULT_DEMO_MAX_UPLOADS, 1, 64, environ)
+
+
+def demo_uploads_per_visitor(environ: Mapping[str, str] | None = None) -> int:
+    """Uploads one visitor keeps; a further upload replaces that visitor's oldest."""
+    return _bounded_int("PARKING_DEMO_UPLOADS_PER_VISITOR", DEFAULT_DEMO_UPLOADS_PER_VISITOR, 1, 12, environ)
 
 
 def allowed_hosts_set(environ: Mapping[str, str] | None = None) -> set[str] | None:

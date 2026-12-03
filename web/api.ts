@@ -98,6 +98,7 @@ export function errorKey(error: unknown): Key {
     calibration_conflict: "conflict", invalid_request: "invalidRequest", invalid_polygon: "invalidPolygon",
     overlapping_spaces: "invalidPolygon", duplicate_space: "invalidPolygon", invalid_clip: "invalidClip",
     clip_unavailable: "clipUnavailable", processing_busy: "processingBusy", rate_limited: "rateLimited",
+    demo_capacity: "demoFull", invalid_visitor: "invalidVisitor",
     job_cpu_limit: "jobCpuLimit", calibration_required: "saveFirst",
     media_too_large: "mediaTooLarge", unsupported_media_type: "unsupportedMedia", unsupported_codec: "unsupportedMedia",
     invalid_image: "unsupportedMedia", invalid_video: "unsupportedMedia", video_too_long: "videoTooLong",
