@@ -1,4 +1,4 @@
-"""HTTP server entrypoint enforcing loopback-only binding outside demo mode."""
+"""HTTP server entry point; binds only to this computer unless demo mode is switched on."""
 
 from __future__ import annotations
 

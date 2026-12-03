@@ -1,23 +1,784 @@
 {
-  "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-01T06:24:13+00:00",
+  "schemaVersion": 2,
+  "generatedAtUtc": "2026-12-03T15:16:09+00:00",
   "dataset": "PKLot (CC BY 4.0)",
-  "hardware": "AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD",
+  "hardware": "AMD Ryzen 7 7840HS (8 cores, 16 threads), 31 GB RAM, Windows 11",
   "python": "3.13.15",
+  "revision": "de654ac5718bc8c1d56bf2e046b99f82ca9a334f+uncommitted",
+  "command": "python -m tools.evaluate_real --hardware AMD Ryzen 7 7840HS (8 cores, 16 threads), 31 GB RAM, Windows 11",
+  "labels": {
+    "truth": "PKLot per-bay occupied/free labels written by the dataset's authors, not by this project.",
+    "bayShapes": "PKLot polygons from the dataset's own XML files, converted to normalized coordinates by program.",
+    "programDerived": "Synthetic regression clips are labelled by the generator that draws them.",
+    "absent": "Uploaded photos have no labels; the app shows estimates only and never scores them."
+  },
   "splits": {
     "trainLots": [
       "UFPR04",
       "UFPR05"
     ],
     "crossLotHoldout": "PUCPR",
-    "inDomainImagesEvaluated": 150,
-    "crossLotImagesEvaluated": 75
+    "scope": "every image in the frozen test_in_domain and test_cross_lot splits",
+    "lots": {
+      "PUCPR": {
+        "images": 4473,
+        "bays": 422125,
+        "days": 36,
+        "weather": {
+          "Cloudy": {
+            "images": 1328,
+            "days": 11
+          },
+          "Rainy": {
+            "images": 831,
+            "days": 8
+          },
+          "Sunny": {
+            "images": 2314,
+            "days": 24
+          }
+        }
+      },
+      "UFPR04": {
+        "images": 571,
+        "bays": 15961,
+        "days": 4,
+        "weather": {
+          "Cloudy": {
+            "images": 325,
+            "days": 3
+          },
+          "Rainy": {
+            "images": 35,
+            "days": 1
+          },
+          "Sunny": {
+            "images": 211,
+            "days": 3
+          }
+        }
+      },
+      "UFPR05": {
+        "images": 600,
+        "bays": 23946,
+        "days": 5,
+        "weather": {
+          "Cloudy": {
+            "images": 180,
+            "days": 3
+          },
+          "Rainy": {
+            "images": 57,
+            "days": 2
+          },
+          "Sunny": {
+            "images": 363,
+            "days": 4
+          }
+        }
+      }
+    },
+    "inDomainImagesEvaluated": 1171,
+    "crossLotImagesEvaluated": 4473
   },
   "models": {
     "classical-crop-v1": {
       "sha256": "7516eccab43483e0bf51d0b3aa6ffd852e0a93cfd16ef24dcc217d134d41e9ba",
+      "config": {},
       "overall": {
+        "images": 5644,
+        "days": 45,
+        "clusters": 45,
+        "baysTotal": 462032,
+        "medianBaysPerImage": 100,
+        "precision": 0.9663,
+        "recall": 0.8828,
+        "f1": 0.9227,
+        "falseVacancyRate": 0.0987,
+        "falseVacancyCount": 21342,
+        "trueOccupiedCount": 216153,
+        "unknownRate": 0.0187,
+        "unknownCount": 8659,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 190830,
+            "FREE": 21342,
+            "UNKNOWN": 3981
+          },
+          "FREE": {
+            "OCCUPIED": 6653,
+            "FREE": 234548,
+            "UNKNOWN": 4678
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 52.29,
+        "p95Ms": 109.59,
+        "intervals": {
+          "precision": [
+            0.9506,
+            0.9761
+          ],
+          "recall": [
+            0.8649,
+            0.8988
+          ],
+          "f1": [
+            0.9095,
+            0.9337
+          ],
+          "falseVacancyRate": [
+            0.0849,
+            0.1144
+          ],
+          "unknownRate": [
+            0.0162,
+            0.0216
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "inDomain": {
+        "images": 1171,
+        "days": 9,
+        "clusters": 9,
+        "baysTotal": 39907,
+        "medianBaysPerImage": 38,
+        "precision": 0.9875,
+        "recall": 0.8671,
+        "f1": 0.9234,
+        "falseVacancyRate": 0.1116,
+        "falseVacancyCount": 2671,
+        "trueOccupiedCount": 23937,
+        "unknownRate": 0.0144,
+        "unknownCount": 573,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 20756,
+            "FREE": 2671,
+            "UNKNOWN": 510
+          },
+          "FREE": {
+            "OCCUPIED": 262,
+            "FREE": 15645,
+            "UNKNOWN": 63
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 40.68,
+        "p95Ms": 78.74,
+        "intervals": {
+          "precision": [
+            0.9795,
+            0.9929
+          ],
+          "recall": [
+            0.8451,
+            0.8889
+          ],
+          "f1": [
+            0.9118,
+            0.9334
+          ],
+          "falseVacancyRate": [
+            0.0913,
+            0.1329
+          ],
+          "unknownRate": [
+            0.0097,
+            0.0193
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "crossLot": {
+        "images": 4473,
+        "days": 36,
+        "clusters": 36,
+        "baysTotal": 422125,
+        "medianBaysPerImage": 100,
+        "precision": 0.9638,
+        "recall": 0.8848,
+        "f1": 0.9226,
+        "falseVacancyRate": 0.0971,
+        "falseVacancyCount": 18671,
+        "trueOccupiedCount": 192216,
+        "unknownRate": 0.0192,
+        "unknownCount": 8086,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 170074,
+            "FREE": 18671,
+            "UNKNOWN": 3471
+          },
+          "FREE": {
+            "OCCUPIED": 6391,
+            "FREE": 218903,
+            "UNKNOWN": 4615
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 55.38,
+        "p95Ms": 115.95,
+        "intervals": {
+          "precision": [
+            0.9471,
+            0.9749
+          ],
+          "recall": [
+            0.8661,
+            0.9025
+          ],
+          "f1": [
+            0.9086,
+            0.9348
+          ],
+          "falseVacancyRate": [
+            0.0819,
+            0.1134
+          ],
+          "unknownRate": [
+            0.0165,
+            0.022
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "byLot": {
+        "PUCPR": {
+          "images": 4473,
+          "days": 36,
+          "clusters": 36,
+          "baysTotal": 422125,
+          "medianBaysPerImage": 100,
+          "precision": 0.9638,
+          "recall": 0.8848,
+          "f1": 0.9226,
+          "falseVacancyRate": 0.0971,
+          "falseVacancyCount": 18671,
+          "trueOccupiedCount": 192216,
+          "unknownRate": 0.0192,
+          "unknownCount": 8086,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 170074,
+              "FREE": 18671,
+              "UNKNOWN": 3471
+            },
+            "FREE": {
+              "OCCUPIED": 6391,
+              "FREE": 218903,
+              "UNKNOWN": 4615
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 55.38,
+          "p95Ms": 115.95,
+          "intervals": {
+            "precision": [
+              0.9471,
+              0.9749
+            ],
+            "recall": [
+              0.8661,
+              0.9025
+            ],
+            "f1": [
+              0.9086,
+              0.9348
+            ],
+            "falseVacancyRate": [
+              0.0819,
+              0.1134
+            ],
+            "unknownRate": [
+              0.0165,
+              0.022
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR04": {
+          "images": 571,
+          "days": 4,
+          "clusters": 4,
+          "baysTotal": 15961,
+          "medianBaysPerImage": 28,
+          "precision": 0.9919,
+          "recall": 0.847,
+          "f1": 0.9138,
+          "falseVacancyRate": 0.1301,
+          "falseVacancyCount": 1358,
+          "trueOccupiedCount": 10441,
+          "unknownRate": 0.0167,
+          "unknownCount": 267,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 8844,
+              "FREE": 1358,
+              "UNKNOWN": 239
+            },
+            "FREE": {
+              "OCCUPIED": 72,
+              "FREE": 5420,
+              "UNKNOWN": 28
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 36.12,
+          "p95Ms": 60.13,
+          "intervals": {
+            "precision": [
+              0.9736,
+              0.9967
+            ],
+            "recall": [
+              0.8159,
+              0.8562
+            ],
+            "f1": [
+              0.8934,
+              0.9195
+            ],
+            "falseVacancyRate": [
+              0.1201,
+              0.1583
+            ],
+            "unknownRate": [
+              0.0084,
+              0.0229
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR05": {
+          "images": 600,
+          "days": 5,
+          "clusters": 5,
+          "baysTotal": 23946,
+          "medianBaysPerImage": 40,
+          "precision": 0.9843,
+          "recall": 0.8826,
+          "f1": 0.9307,
+          "falseVacancyRate": 0.0973,
+          "falseVacancyCount": 1313,
+          "trueOccupiedCount": 13496,
+          "unknownRate": 0.0128,
+          "unknownCount": 306,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 11912,
+              "FREE": 1313,
+              "UNKNOWN": 271
+            },
+            "FREE": {
+              "OCCUPIED": 190,
+              "FREE": 10225,
+              "UNKNOWN": 35
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 49.83,
+          "p95Ms": 89.77,
+          "intervals": {
+            "precision": [
+              0.9737,
+              0.991
+            ],
+            "recall": [
+              0.8507,
+              0.9124
+            ],
+            "f1": [
+              0.9129,
+              0.9436
+            ],
+            "falseVacancyRate": [
+              0.0713,
+              0.1305
+            ],
+            "unknownRate": [
+              0.0075,
+              0.0199
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "byWeather": {
+        "Sunny": {
+          "images": 2888,
+          "days": 31,
+          "clusters": 31,
+          "baysTotal": 226690,
+          "medianBaysPerImage": 100,
+          "precision": 0.9583,
+          "recall": 0.8536,
+          "f1": 0.9029,
+          "falseVacancyRate": 0.1234,
+          "falseVacancyCount": 13669,
+          "trueOccupiedCount": 110751,
+          "unknownRate": 0.0247,
+          "unknownCount": 5605,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 94536,
+              "FREE": 13669,
+              "UNKNOWN": 2546
+            },
+            "FREE": {
+              "OCCUPIED": 4109,
+              "FREE": 108771,
+              "UNKNOWN": 3059
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 51.72,
+          "p95Ms": 85.04,
+          "intervals": {
+            "precision": [
+              0.9334,
+              0.9732
+            ],
+            "recall": [
+              0.8378,
+              0.8677
+            ],
+            "f1": [
+              0.8881,
+              0.9139
+            ],
+            "falseVacancyRate": [
+              0.1113,
+              0.138
+            ],
+            "unknownRate": [
+              0.0218,
+              0.0279
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1833,
+          "days": 17,
+          "clusters": 17,
+          "baysTotal": 149068,
+          "medianBaysPerImage": 100,
+          "precision": 0.9636,
+          "recall": 0.9119,
+          "f1": 0.937,
+          "falseVacancyRate": 0.0743,
+          "falseVacancyCount": 3626,
+          "trueOccupiedCount": 48777,
+          "unknownRate": 0.0133,
+          "unknownCount": 1989,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 44481,
+              "FREE": 3626,
+              "UNKNOWN": 670
+            },
+            "FREE": {
+              "OCCUPIED": 1682,
+              "FREE": 97290,
+              "UNKNOWN": 1319
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 60.78,
+          "p95Ms": 143.28,
+          "intervals": {
+            "precision": [
+              0.9116,
+              0.9818
+            ],
+            "recall": [
+              0.877,
+              0.9394
+            ],
+            "f1": [
+              0.8993,
+              0.9555
+            ],
+            "falseVacancyRate": [
+              0.0498,
+              0.1049
+            ],
+            "unknownRate": [
+              0.0104,
+              0.0166
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 923,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 86274,
+          "medianBaysPerImage": 100,
+          "precision": 0.9836,
+          "recall": 0.915,
+          "f1": 0.9481,
+          "falseVacancyRate": 0.0715,
+          "falseVacancyCount": 4047,
+          "trueOccupiedCount": 56625,
+          "unknownRate": 0.0123,
+          "unknownCount": 1065,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 51813,
+              "FREE": 4047,
+              "UNKNOWN": 765
+            },
+            "FREE": {
+              "OCCUPIED": 862,
+              "FREE": 28487,
+              "UNKNOWN": 300
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 46.17,
+          "p95Ms": 84.19,
+          "intervals": {
+            "precision": [
+              0.9711,
+              0.9905
+            ],
+            "recall": [
+              0.8951,
+              0.9258
+            ],
+            "f1": [
+              0.9325,
+              0.9547
+            ],
+            "falseVacancyRate": [
+              0.0617,
+              0.0896
+            ],
+            "unknownRate": [
+              0.0112,
+              0.0144
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "heldOutByWeather": {
+        "Sunny": {
+          "images": 2314,
+          "days": 24,
+          "clusters": 24,
+          "baysTotal": 206289,
+          "medianBaysPerImage": 100,
+          "precision": 0.9536,
+          "recall": 0.8521,
+          "f1": 0.9,
+          "falseVacancyRate": 0.1246,
+          "falseVacancyCount": 11806,
+          "trueOccupiedCount": 94748,
+          "unknownRate": 0.0254,
+          "unknownCount": 5236,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 80734,
+              "FREE": 11806,
+              "UNKNOWN": 2208
+            },
+            "FREE": {
+              "OCCUPIED": 3930,
+              "FREE": 104583,
+              "UNKNOWN": 3028
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 54.05,
+          "p95Ms": 87.36,
+          "intervals": {
+            "precision": [
+              0.9221,
+              0.971
+            ],
+            "recall": [
+              0.835,
+              0.8674
+            ],
+            "f1": [
+              0.882,
+              0.9117
+            ],
+            "falseVacancyRate": [
+              0.1116,
+              0.1402
+            ],
+            "unknownRate": [
+              0.0224,
+              0.0287
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1328,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 132780,
+          "medianBaysPerImage": 100,
+          "precision": 0.9603,
+          "recall": 0.9163,
+          "f1": 0.9378,
+          "falseVacancyRate": 0.0709,
+          "falseVacancyCount": 3002,
+          "trueOccupiedCount": 42363,
+          "unknownRate": 0.0138,
+          "unknownCount": 1829,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 38819,
+              "FREE": 3002,
+              "UNKNOWN": 542
+            },
+            "FREE": {
+              "OCCUPIED": 1604,
+              "FREE": 87526,
+              "UNKNOWN": 1287
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 70.7,
+          "p95Ms": 163.81,
+          "intervals": {
+            "precision": [
+              0.8835,
+              0.9802
+            ],
+            "recall": [
+              0.877,
+              0.9476
+            ],
+            "f1": [
+              0.8884,
+              0.9591
+            ],
+            "falseVacancyRate": [
+              0.0422,
+              0.1051
+            ],
+            "unknownRate": [
+              0.0107,
+              0.0172
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 831,
+          "days": 8,
+          "clusters": 8,
+          "baysTotal": 83056,
+          "medianBaysPerImage": 100,
+          "precision": 0.9833,
+          "recall": 0.9168,
+          "f1": 0.9489,
+          "falseVacancyRate": 0.0701,
+          "falseVacancyCount": 3863,
+          "trueOccupiedCount": 55105,
+          "unknownRate": 0.0123,
+          "unknownCount": 1021,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 50521,
+              "FREE": 3863,
+              "UNKNOWN": 721
+            },
+            "FREE": {
+              "OCCUPIED": 857,
+              "FREE": 26794,
+              "UNKNOWN": 300
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 45.95,
+          "p95Ms": 75.93,
+          "intervals": {
+            "precision": [
+              0.9706,
+              0.9902
+            ],
+            "recall": [
+              0.898,
+              0.9265
+            ],
+            "f1": [
+              0.9352,
+              0.9555
+            ],
+            "falseVacancyRate": [
+              0.0608,
+              0.0881
+            ],
+            "unknownRate": [
+              0.0114,
+              0.014
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "originalSample": {
         "images": 225,
+        "days": 41,
+        "clusters": 41,
         "baysTotal": 12371,
         "medianBaysPerImage": 40,
         "precision": 0.9791,
@@ -45,274 +806,733 @@
             "UNKNOWN": 0
           }
         },
-        "p50Ms": 24.92,
-        "p95Ms": 38.25
-      },
-      "inDomain": {
-        "images": 150,
-        "baysTotal": 5074,
-        "medianBaysPerImage": 32,
-        "precision": 0.9885,
-        "recall": 0.8654,
-        "f1": 0.9228,
-        "falseVacancyRate": 0.1135,
-        "falseVacancyCount": 328,
-        "trueOccupiedCount": 2889,
-        "unknownRate": 0.013,
-        "unknownCount": 66,
-        "confusion": {
-          "OCCUPIED": {
-            "OCCUPIED": 2500,
-            "FREE": 328,
-            "UNKNOWN": 61
-          },
-          "FREE": {
-            "OCCUPIED": 29,
-            "FREE": 2151,
-            "UNKNOWN": 5
-          },
-          "UNKNOWN": {
-            "OCCUPIED": 0,
-            "FREE": 0,
-            "UNKNOWN": 0
-          }
+        "p50Ms": 47.04,
+        "p95Ms": 94.56,
+        "intervals": {
+          "precision": [
+            0.9677,
+            0.9863
+          ],
+          "recall": [
+            0.862,
+            0.9077
+          ],
+          "f1": [
+            0.9161,
+            0.9421
+          ],
+          "falseVacancyRate": [
+            0.0772,
+            0.1152
+          ],
+          "unknownRate": [
+            0.011,
+            0.0205
+          ]
         },
-        "p50Ms": 22.0,
-        "p95Ms": 29.2
-      },
-      "crossLot": {
-        "images": 75,
-        "baysTotal": 7297,
-        "medianBaysPerImage": 100,
-        "precision": 0.9715,
-        "recall": 0.9031,
-        "f1": 0.936,
-        "falseVacancyRate": 0.0805,
-        "falseVacancyCount": 270,
-        "trueOccupiedCount": 3354,
-        "unknownRate": 0.0169,
-        "unknownCount": 123,
-        "confusion": {
-          "OCCUPIED": {
-            "OCCUPIED": 3029,
-            "FREE": 270,
-            "UNKNOWN": 55
-          },
-          "FREE": {
-            "OCCUPIED": 89,
-            "FREE": 3786,
-            "UNKNOWN": 68
-          },
-          "UNKNOWN": {
-            "OCCUPIED": 0,
-            "FREE": 0,
-            "UNKNOWN": 0
-          }
-        },
-        "p50Ms": 32.54,
-        "p95Ms": 42.65
-      },
-      "byWeather": {
-        "Sunny": {
-          "images": 75,
-          "baysTotal": 3997,
-          "medianBaysPerImage": 40,
-          "precision": 0.9798,
-          "recall": 0.8729,
-          "f1": 0.9233,
-          "falseVacancyRate": 0.1091,
-          "falseVacancyCount": 255,
-          "trueOccupiedCount": 2337,
-          "unknownRate": 0.0198,
-          "unknownCount": 79,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 2040,
-              "FREE": 255,
-              "UNKNOWN": 42
-            },
-            "FREE": {
-              "OCCUPIED": 42,
-              "FREE": 1581,
-              "UNKNOWN": 37
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 24.68,
-          "p95Ms": 32.78
-        },
-        "Cloudy": {
-          "images": 75,
-          "baysTotal": 4197,
-          "medianBaysPerImage": 40,
-          "precision": 0.9668,
-          "recall": 0.8885,
-          "f1": 0.926,
-          "falseVacancyRate": 0.0945,
-          "falseVacancyCount": 133,
-          "trueOccupiedCount": 1408,
-          "unknownRate": 0.0122,
-          "unknownCount": 51,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1251,
-              "FREE": 133,
-              "UNKNOWN": 24
-            },
-            "FREE": {
-              "OCCUPIED": 43,
-              "FREE": 2719,
-              "UNKNOWN": 27
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 24.7,
-          "p95Ms": 40.63
-        },
-        "Rainy": {
-          "images": 75,
-          "baysTotal": 4177,
-          "medianBaysPerImage": 40,
-          "precision": 0.9855,
-          "recall": 0.8959,
-          "f1": 0.9386,
-          "falseVacancyRate": 0.0841,
-          "falseVacancyCount": 210,
-          "trueOccupiedCount": 2498,
-          "unknownRate": 0.0141,
-          "unknownCount": 59,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 2238,
-              "FREE": 210,
-              "UNKNOWN": 50
-            },
-            "FREE": {
-              "OCCUPIED": 33,
-              "FREE": 1637,
-              "UNKNOWN": 9
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 25.39,
-          "p95Ms": 41.15
-        }
-      },
-      "byLot": {
-        "UFPR04": {
-          "images": 75,
-          "baysTotal": 2097,
-          "medianBaysPerImage": 28,
-          "precision": 0.992,
-          "recall": 0.8287,
-          "f1": 0.903,
-          "falseVacancyRate": 0.144,
-          "falseVacancyCount": 216,
-          "trueOccupiedCount": 1500,
-          "unknownRate": 0.02,
-          "unknownCount": 42,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1243,
-              "FREE": 216,
-              "UNKNOWN": 41
-            },
-            "FREE": {
-              "OCCUPIED": 10,
-              "FREE": 586,
-              "UNKNOWN": 1
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 19.27,
-          "p95Ms": 23.34
-        },
-        "UFPR05": {
-          "images": 75,
-          "baysTotal": 2977,
-          "medianBaysPerImage": 40,
-          "precision": 0.9851,
-          "recall": 0.905,
-          "f1": 0.9433,
-          "falseVacancyRate": 0.0806,
-          "falseVacancyCount": 112,
-          "trueOccupiedCount": 1389,
-          "unknownRate": 0.0081,
-          "unknownCount": 24,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1257,
-              "FREE": 112,
-              "UNKNOWN": 20
-            },
-            "FREE": {
-              "OCCUPIED": 19,
-              "FREE": 1565,
-              "UNKNOWN": 4
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 24.96,
-          "p95Ms": 29.91
-        },
-        "PUCPR": {
-          "images": 75,
-          "baysTotal": 7297,
-          "medianBaysPerImage": 100,
-          "precision": 0.9715,
-          "recall": 0.9031,
-          "f1": 0.936,
-          "falseVacancyRate": 0.0805,
-          "falseVacancyCount": 270,
-          "trueOccupiedCount": 3354,
-          "unknownRate": 0.0169,
-          "unknownCount": 123,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 3029,
-              "FREE": 270,
-              "UNKNOWN": 55
-            },
-            "FREE": {
-              "OCCUPIED": 89,
-              "FREE": 3786,
-              "UNKNOWN": 68
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 32.54,
-          "p95Ms": 42.65
-        }
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
       }
     },
     "cnn-mobilenetv3-v1": {
-      "sha256": "e35f336d61c7fca88e4be801a83c3cbbdc29289f01eb415aa16958952d79cf96",
+      "sha256": "e210919520bd70ce656e0a812e41f36b44fee6bfa4d272a8e3aca124608601e1",
+      "config": {
+        "abstainMargin": 0.25,
+        "inputSize": 128
+      },
       "overall": {
+        "images": 5644,
+        "days": 45,
+        "clusters": 45,
+        "baysTotal": 462032,
+        "medianBaysPerImage": 100,
+        "precision": 0.9934,
+        "recall": 0.9945,
+        "f1": 0.9939,
+        "falseVacancyRate": 0.0031,
+        "falseVacancyCount": 661,
+        "trueOccupiedCount": 216153,
+        "unknownRate": 0.0054,
+        "unknownCount": 2478,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 214961,
+            "FREE": 661,
+            "UNKNOWN": 531
+          },
+          "FREE": {
+            "OCCUPIED": 1433,
+            "FREE": 242499,
+            "UNKNOWN": 1947
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 143.39,
+        "p95Ms": 266.81,
+        "intervals": {
+          "precision": [
+            0.9899,
+            0.996
+          ],
+          "recall": [
+            0.9928,
+            0.996
+          ],
+          "f1": [
+            0.9917,
+            0.9958
+          ],
+          "falseVacancyRate": [
+            0.0021,
+            0.0042
+          ],
+          "unknownRate": [
+            0.0034,
+            0.0077
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "inDomain": {
+        "images": 1171,
+        "days": 9,
+        "clusters": 9,
+        "baysTotal": 39907,
+        "medianBaysPerImage": 38,
+        "precision": 0.9989,
+        "recall": 0.9967,
+        "f1": 0.9978,
+        "falseVacancyRate": 0.002,
+        "falseVacancyCount": 49,
+        "trueOccupiedCount": 23937,
+        "unknownRate": 0.0018,
+        "unknownCount": 70,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 23857,
+            "FREE": 49,
+            "UNKNOWN": 31
+          },
+          "FREE": {
+            "OCCUPIED": 27,
+            "FREE": 15904,
+            "UNKNOWN": 39
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 69.45,
+        "p95Ms": 116.25,
+        "intervals": {
+          "precision": [
+            0.998,
+            0.9996
+          ],
+          "recall": [
+            0.9942,
+            0.9983
+          ],
+          "f1": [
+            0.9963,
+            0.9988
+          ],
+          "falseVacancyRate": [
+            0.001,
+            0.0035
+          ],
+          "unknownRate": [
+            0.001,
+            0.0025
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "crossLot": {
+        "images": 4473,
+        "days": 36,
+        "clusters": 36,
+        "baysTotal": 422125,
+        "medianBaysPerImage": 100,
+        "precision": 0.9927,
+        "recall": 0.9942,
+        "f1": 0.9935,
+        "falseVacancyRate": 0.0032,
+        "falseVacancyCount": 612,
+        "trueOccupiedCount": 192216,
+        "unknownRate": 0.0057,
+        "unknownCount": 2408,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 191104,
+            "FREE": 612,
+            "UNKNOWN": 500
+          },
+          "FREE": {
+            "OCCUPIED": 1406,
+            "FREE": 226595,
+            "UNKNOWN": 1908
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 158.64,
+        "p95Ms": 285.43,
+        "intervals": {
+          "precision": [
+            0.9889,
+            0.9955
+          ],
+          "recall": [
+            0.9923,
+            0.9959
+          ],
+          "f1": [
+            0.991,
+            0.9955
+          ],
+          "falseVacancyRate": [
+            0.0021,
+            0.0044
+          ],
+          "unknownRate": [
+            0.0035,
+            0.0081
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "byLot": {
+        "PUCPR": {
+          "images": 4473,
+          "days": 36,
+          "clusters": 36,
+          "baysTotal": 422125,
+          "medianBaysPerImage": 100,
+          "precision": 0.9927,
+          "recall": 0.9942,
+          "f1": 0.9935,
+          "falseVacancyRate": 0.0032,
+          "falseVacancyCount": 612,
+          "trueOccupiedCount": 192216,
+          "unknownRate": 0.0057,
+          "unknownCount": 2408,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 191104,
+              "FREE": 612,
+              "UNKNOWN": 500
+            },
+            "FREE": {
+              "OCCUPIED": 1406,
+              "FREE": 226595,
+              "UNKNOWN": 1908
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 158.64,
+          "p95Ms": 285.43,
+          "intervals": {
+            "precision": [
+              0.9889,
+              0.9955
+            ],
+            "recall": [
+              0.9923,
+              0.9959
+            ],
+            "f1": [
+              0.991,
+              0.9955
+            ],
+            "falseVacancyRate": [
+              0.0021,
+              0.0044
+            ],
+            "unknownRate": [
+              0.0035,
+              0.0081
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR04": {
+          "images": 571,
+          "days": 4,
+          "clusters": 4,
+          "baysTotal": 15961,
+          "medianBaysPerImage": 28,
+          "precision": 0.9995,
+          "recall": 0.9987,
+          "f1": 0.9991,
+          "falseVacancyRate": 0.0009,
+          "falseVacancyCount": 9,
+          "trueOccupiedCount": 10441,
+          "unknownRate": 0.0016,
+          "unknownCount": 26,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 10427,
+              "FREE": 9,
+              "UNKNOWN": 5
+            },
+            "FREE": {
+              "OCCUPIED": 5,
+              "FREE": 5494,
+              "UNKNOWN": 21
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 60.25,
+          "p95Ms": 101.47,
+          "intervals": {
+            "precision": [
+              0.9993,
+              0.9998
+            ],
+            "recall": [
+              0.9976,
+              0.9995
+            ],
+            "f1": [
+              0.9984,
+              0.9996
+            ],
+            "falseVacancyRate": [
+              0.0004,
+              0.0015
+            ],
+            "unknownRate": [
+              0.0003,
+              0.0031
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR05": {
+          "images": 600,
+          "days": 5,
+          "clusters": 5,
+          "baysTotal": 23946,
+          "medianBaysPerImage": 40,
+          "precision": 0.9984,
+          "recall": 0.9951,
+          "f1": 0.9967,
+          "falseVacancyRate": 0.003,
+          "falseVacancyCount": 40,
+          "trueOccupiedCount": 13496,
+          "unknownRate": 0.0018,
+          "unknownCount": 44,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 13430,
+              "FREE": 40,
+              "UNKNOWN": 26
+            },
+            "FREE": {
+              "OCCUPIED": 22,
+              "FREE": 10410,
+              "UNKNOWN": 18
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 83.25,
+          "p95Ms": 127.15,
+          "intervals": {
+            "precision": [
+              0.9969,
+              0.9995
+            ],
+            "recall": [
+              0.9913,
+              0.9973
+            ],
+            "f1": [
+              0.9947,
+              0.9981
+            ],
+            "falseVacancyRate": [
+              0.0015,
+              0.0054
+            ],
+            "unknownRate": [
+              0.001,
+              0.0027
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "byWeather": {
+        "Sunny": {
+          "images": 2888,
+          "days": 31,
+          "clusters": 31,
+          "baysTotal": 226690,
+          "medianBaysPerImage": 100,
+          "precision": 0.9908,
+          "recall": 0.9922,
+          "f1": 0.9915,
+          "falseVacancyRate": 0.0045,
+          "falseVacancyCount": 495,
+          "trueOccupiedCount": 110751,
+          "unknownRate": 0.0091,
+          "unknownCount": 2061,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 109886,
+              "FREE": 495,
+              "UNKNOWN": 370
+            },
+            "FREE": {
+              "OCCUPIED": 1023,
+              "FREE": 113225,
+              "UNKNOWN": 1691
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 142.31,
+          "p95Ms": 212.64,
+          "intervals": {
+            "precision": [
+              0.9849,
+              0.9954
+            ],
+            "recall": [
+              0.9897,
+              0.9946
+            ],
+            "f1": [
+              0.9878,
+              0.9947
+            ],
+            "falseVacancyRate": [
+              0.0029,
+              0.0062
+            ],
+            "unknownRate": [
+              0.0055,
+              0.0129
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1833,
+          "days": 17,
+          "clusters": 17,
+          "baysTotal": 149068,
+          "medianBaysPerImage": 100,
+          "precision": 0.9974,
+          "recall": 0.9977,
+          "f1": 0.9976,
+          "falseVacancyRate": 0.0011,
+          "falseVacancyCount": 56,
+          "trueOccupiedCount": 48777,
+          "unknownRate": 0.001,
+          "unknownCount": 154,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 48663,
+              "FREE": 56,
+              "UNKNOWN": 58
+            },
+            "FREE": {
+              "OCCUPIED": 125,
+              "FREE": 100070,
+              "UNKNOWN": 96
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 167.4,
+          "p95Ms": 337.16,
+          "intervals": {
+            "precision": [
+              0.9962,
+              0.9987
+            ],
+            "recall": [
+              0.9959,
+              0.9987
+            ],
+            "f1": [
+              0.9962,
+              0.9986
+            ],
+            "falseVacancyRate": [
+              0.0005,
+              0.0023
+            ],
+            "unknownRate": [
+              0.0005,
+              0.0016
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 923,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 86274,
+          "medianBaysPerImage": 100,
+          "precision": 0.995,
+          "recall": 0.9962,
+          "f1": 0.9956,
+          "falseVacancyRate": 0.0019,
+          "falseVacancyCount": 110,
+          "trueOccupiedCount": 56625,
+          "unknownRate": 0.003,
+          "unknownCount": 263,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 56412,
+              "FREE": 110,
+              "UNKNOWN": 103
+            },
+            "FREE": {
+              "OCCUPIED": 285,
+              "FREE": 29204,
+              "UNKNOWN": 160
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 133.05,
+          "p95Ms": 189.85,
+          "intervals": {
+            "precision": [
+              0.992,
+              0.9981
+            ],
+            "recall": [
+              0.9938,
+              0.998
+            ],
+            "f1": [
+              0.994,
+              0.9968
+            ],
+            "falseVacancyRate": [
+              0.0009,
+              0.0035
+            ],
+            "unknownRate": [
+              0.002,
+              0.0048
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "heldOutByWeather": {
+        "Sunny": {
+          "images": 2314,
+          "days": 24,
+          "clusters": 24,
+          "baysTotal": 206289,
+          "medianBaysPerImage": 100,
+          "precision": 0.9894,
+          "recall": 0.9915,
+          "f1": 0.9904,
+          "falseVacancyRate": 0.0049,
+          "falseVacancyCount": 461,
+          "trueOccupiedCount": 94748,
+          "unknownRate": 0.0098,
+          "unknownCount": 2027,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 93941,
+              "FREE": 461,
+              "UNKNOWN": 346
+            },
+            "FREE": {
+              "OCCUPIED": 1005,
+              "FREE": 108855,
+              "UNKNOWN": 1681
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 155.59,
+          "p95Ms": 217.49,
+          "intervals": {
+            "precision": [
+              0.9826,
+              0.9944
+            ],
+            "recall": [
+              0.9887,
+              0.9942
+            ],
+            "f1": [
+              0.9862,
+              0.994
+            ],
+            "falseVacancyRate": [
+              0.0031,
+              0.007
+            ],
+            "unknownRate": [
+              0.006,
+              0.0141
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1328,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 132780,
+          "medianBaysPerImage": 100,
+          "precision": 0.9973,
+          "recall": 0.9977,
+          "f1": 0.9975,
+          "falseVacancyRate": 0.001,
+          "falseVacancyCount": 43,
+          "trueOccupiedCount": 42363,
+          "unknownRate": 0.0009,
+          "unknownCount": 121,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 42266,
+              "FREE": 43,
+              "UNKNOWN": 54
+            },
+            "FREE": {
+              "OCCUPIED": 116,
+              "FREE": 90234,
+              "UNKNOWN": 67
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 195.78,
+          "p95Ms": 358.74,
+          "intervals": {
+            "precision": [
+              0.9958,
+              0.9987
+            ],
+            "recall": [
+              0.9959,
+              0.9988
+            ],
+            "f1": [
+              0.996,
+              0.9987
+            ],
+            "falseVacancyRate": [
+              0.0003,
+              0.0023
+            ],
+            "unknownRate": [
+              0.0004,
+              0.0015
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 831,
+          "days": 8,
+          "clusters": 8,
+          "baysTotal": 83056,
+          "medianBaysPerImage": 100,
+          "precision": 0.9948,
+          "recall": 0.9962,
+          "f1": 0.9955,
+          "falseVacancyRate": 0.002,
+          "falseVacancyCount": 108,
+          "trueOccupiedCount": 55105,
+          "unknownRate": 0.0031,
+          "unknownCount": 260,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 54897,
+              "FREE": 108,
+              "UNKNOWN": 100
+            },
+            "FREE": {
+              "OCCUPIED": 285,
+              "FREE": 27506,
+              "UNKNOWN": 160
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 134.15,
+          "p95Ms": 190.91,
+          "intervals": {
+            "precision": [
+              0.9918,
+              0.9979
+            ],
+            "recall": [
+              0.9937,
+              0.998
+            ],
+            "f1": [
+              0.9939,
+              0.9967
+            ],
+            "falseVacancyRate": [
+              0.0009,
+              0.0036
+            ],
+            "unknownRate": [
+              0.002,
+              0.0052
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "originalSample": {
         "images": 225,
+        "days": 41,
+        "clusters": 41,
         "baysTotal": 12371,
         "medianBaysPerImage": 40,
         "precision": 0.9962,
@@ -340,274 +1560,733 @@
             "UNKNOWN": 0
           }
         },
-        "p50Ms": 57.28,
-        "p95Ms": 137.48
-      },
-      "inDomain": {
-        "images": 150,
-        "baysTotal": 5074,
-        "medianBaysPerImage": 32,
-        "precision": 0.9997,
-        "recall": 0.9976,
-        "f1": 0.9986,
-        "falseVacancyRate": 0.0007,
-        "falseVacancyCount": 2,
-        "trueOccupiedCount": 2889,
-        "unknownRate": 0.0016,
-        "unknownCount": 8,
-        "confusion": {
-          "OCCUPIED": {
-            "OCCUPIED": 2882,
-            "FREE": 2,
-            "UNKNOWN": 5
-          },
-          "FREE": {
-            "OCCUPIED": 1,
-            "FREE": 2181,
-            "UNKNOWN": 3
-          },
-          "UNKNOWN": {
-            "OCCUPIED": 0,
-            "FREE": 0,
-            "UNKNOWN": 0
-          }
+        "p50Ms": 95.27,
+        "p95Ms": 224.21,
+        "intervals": {
+          "precision": [
+            0.993,
+            0.9982
+          ],
+          "recall": [
+            0.9958,
+            0.9982
+          ],
+          "f1": [
+            0.9949,
+            0.9978
+          ],
+          "falseVacancyRate": [
+            0.0005,
+            0.002
+          ],
+          "unknownRate": [
+            0.0015,
+            0.0059
+          ]
         },
-        "p50Ms": 49.91,
-        "p95Ms": 72.66
-      },
-      "crossLot": {
-        "images": 75,
-        "baysTotal": 7297,
-        "medianBaysPerImage": 100,
-        "precision": 0.9932,
-        "recall": 0.9967,
-        "f1": 0.9949,
-        "falseVacancyRate": 0.0015,
-        "falseVacancyCount": 5,
-        "trueOccupiedCount": 3354,
-        "unknownRate": 0.0042,
-        "unknownCount": 31,
-        "confusion": {
-          "OCCUPIED": {
-            "OCCUPIED": 3343,
-            "FREE": 5,
-            "UNKNOWN": 6
-          },
-          "FREE": {
-            "OCCUPIED": 23,
-            "FREE": 3895,
-            "UNKNOWN": 25
-          },
-          "UNKNOWN": {
-            "OCCUPIED": 0,
-            "FREE": 0,
-            "UNKNOWN": 0
-          }
-        },
-        "p50Ms": 121.37,
-        "p95Ms": 150.83
-      },
-      "byWeather": {
-        "Sunny": {
-          "images": 75,
-          "baysTotal": 3997,
-          "medianBaysPerImage": 40,
-          "precision": 0.9927,
-          "recall": 0.9957,
-          "f1": 0.9942,
-          "falseVacancyRate": 0.0021,
-          "falseVacancyCount": 5,
-          "trueOccupiedCount": 2337,
-          "unknownRate": 0.0063,
-          "unknownCount": 25,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 2327,
-              "FREE": 5,
-              "UNKNOWN": 5
-            },
-            "FREE": {
-              "OCCUPIED": 17,
-              "FREE": 1623,
-              "UNKNOWN": 20
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 59.4,
-          "p95Ms": 105.96
-        },
-        "Cloudy": {
-          "images": 75,
-          "baysTotal": 4197,
-          "medianBaysPerImage": 40,
-          "precision": 0.9993,
-          "recall": 1.0,
-          "f1": 0.9996,
-          "falseVacancyRate": 0.0,
-          "falseVacancyCount": 0,
-          "trueOccupiedCount": 1408,
-          "unknownRate": 0.001,
-          "unknownCount": 4,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1408,
-              "FREE": 0,
-              "UNKNOWN": 0
-            },
-            "FREE": {
-              "OCCUPIED": 1,
-              "FREE": 2784,
-              "UNKNOWN": 4
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 63.51,
-          "p95Ms": 150.83
-        },
-        "Rainy": {
-          "images": 75,
-          "baysTotal": 4177,
-          "medianBaysPerImage": 40,
-          "precision": 0.9976,
-          "recall": 0.9968,
-          "f1": 0.9972,
-          "falseVacancyRate": 0.0008,
-          "falseVacancyCount": 2,
-          "trueOccupiedCount": 2498,
-          "unknownRate": 0.0024,
-          "unknownCount": 10,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 2490,
-              "FREE": 2,
-              "UNKNOWN": 6
-            },
-            "FREE": {
-              "OCCUPIED": 6,
-              "FREE": 1669,
-              "UNKNOWN": 4
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 52.5,
-          "p95Ms": 129.58
-        }
-      },
-      "byLot": {
-        "UFPR04": {
-          "images": 75,
-          "baysTotal": 2097,
-          "medianBaysPerImage": 28,
-          "precision": 1.0,
-          "recall": 0.998,
-          "f1": 0.999,
-          "falseVacancyRate": 0.0007,
-          "falseVacancyCount": 1,
-          "trueOccupiedCount": 1500,
-          "unknownRate": 0.0014,
-          "unknownCount": 3,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1497,
-              "FREE": 1,
-              "UNKNOWN": 2
-            },
-            "FREE": {
-              "OCCUPIED": 0,
-              "FREE": 596,
-              "UNKNOWN": 1
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 43.37,
-          "p95Ms": 50.51
-        },
-        "UFPR05": {
-          "images": 75,
-          "baysTotal": 2977,
-          "medianBaysPerImage": 40,
-          "precision": 0.9993,
-          "recall": 0.9971,
-          "f1": 0.9982,
-          "falseVacancyRate": 0.0007,
-          "falseVacancyCount": 1,
-          "trueOccupiedCount": 1389,
-          "unknownRate": 0.0017,
-          "unknownCount": 5,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1385,
-              "FREE": 1,
-              "UNKNOWN": 3
-            },
-            "FREE": {
-              "OCCUPIED": 1,
-              "FREE": 1585,
-              "UNKNOWN": 2
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 57.62,
-          "p95Ms": 80.27
-        },
-        "PUCPR": {
-          "images": 75,
-          "baysTotal": 7297,
-          "medianBaysPerImage": 100,
-          "precision": 0.9932,
-          "recall": 0.9967,
-          "f1": 0.9949,
-          "falseVacancyRate": 0.0015,
-          "falseVacancyCount": 5,
-          "trueOccupiedCount": 3354,
-          "unknownRate": 0.0042,
-          "unknownCount": 31,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 3343,
-              "FREE": 5,
-              "UNKNOWN": 6
-            },
-            "FREE": {
-              "OCCUPIED": 23,
-              "FREE": 3895,
-              "UNKNOWN": 25
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 121.37,
-          "p95Ms": 150.83
-        }
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
       }
     },
     "detector-yolox-v1": {
       "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+      "config": {
+        "scoreThreshold": 0.1,
+        "coverageThreshold": 0.1
+      },
       "overall": {
+        "images": 5644,
+        "days": 45,
+        "clusters": 45,
+        "baysTotal": 462032,
+        "medianBaysPerImage": 100,
+        "precision": 0.8671,
+        "recall": 0.3739,
+        "f1": 0.5226,
+        "falseVacancyRate": 0.626,
+        "falseVacancyCount": 135318,
+        "trueOccupiedCount": 216153,
+        "unknownRate": 0.0027,
+        "unknownCount": 1232,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 80830,
+            "FREE": 135318,
+            "UNKNOWN": 5
+          },
+          "FREE": {
+            "OCCUPIED": 12384,
+            "FREE": 232268,
+            "UNKNOWN": 1227
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 248.44,
+        "p95Ms": 382.36,
+        "intervals": {
+          "precision": [
+            0.8402,
+            0.8916
+          ],
+          "recall": [
+            0.328,
+            0.4359
+          ],
+          "f1": [
+            0.4745,
+            0.5834
+          ],
+          "falseVacancyRate": [
+            0.564,
+            0.672
+          ],
+          "unknownRate": [
+            0.0011,
+            0.0046
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "inDomain": {
+        "images": 1171,
+        "days": 9,
+        "clusters": 9,
+        "baysTotal": 39907,
+        "medianBaysPerImage": 38,
+        "precision": 0.9495,
+        "recall": 0.8882,
+        "f1": 0.9178,
+        "falseVacancyRate": 0.1118,
+        "falseVacancyCount": 2676,
+        "trueOccupiedCount": 23937,
+        "unknownRate": 0.0004,
+        "unknownCount": 15,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 21261,
+            "FREE": 2676,
+            "UNKNOWN": 0
+          },
+          "FREE": {
+            "OCCUPIED": 1131,
+            "FREE": 14824,
+            "UNKNOWN": 15
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 270.09,
+        "p95Ms": 378.98,
+        "intervals": {
+          "precision": [
+            0.9332,
+            0.963
+          ],
+          "recall": [
+            0.8222,
+            0.9449
+          ],
+          "f1": [
+            0.8827,
+            0.9443
+          ],
+          "falseVacancyRate": [
+            0.0551,
+            0.1778
+          ],
+          "unknownRate": [
+            0.0,
+            0.0012
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "crossLot": {
+        "images": 4473,
+        "days": 36,
+        "clusters": 36,
+        "baysTotal": 422125,
+        "medianBaysPerImage": 100,
+        "precision": 0.8411,
+        "recall": 0.3099,
+        "f1": 0.4529,
+        "falseVacancyRate": 0.6901,
+        "falseVacancyCount": 132642,
+        "trueOccupiedCount": 192216,
+        "unknownRate": 0.0029,
+        "unknownCount": 1217,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 59569,
+            "FREE": 132642,
+            "UNKNOWN": 5
+          },
+          "FREE": {
+            "OCCUPIED": 11253,
+            "FREE": 217444,
+            "UNKNOWN": 1212
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 243.39,
+        "p95Ms": 382.94,
+        "intervals": {
+          "precision": [
+            0.8122,
+            0.8645
+          ],
+          "recall": [
+            0.2909,
+            0.3307
+          ],
+          "f1": [
+            0.4335,
+            0.4728
+          ],
+          "falseVacancyRate": [
+            0.6693,
+            0.7091
+          ],
+          "unknownRate": [
+            0.0012,
+            0.0049
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "byLot": {
+        "PUCPR": {
+          "images": 4473,
+          "days": 36,
+          "clusters": 36,
+          "baysTotal": 422125,
+          "medianBaysPerImage": 100,
+          "precision": 0.8411,
+          "recall": 0.3099,
+          "f1": 0.4529,
+          "falseVacancyRate": 0.6901,
+          "falseVacancyCount": 132642,
+          "trueOccupiedCount": 192216,
+          "unknownRate": 0.0029,
+          "unknownCount": 1217,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 59569,
+              "FREE": 132642,
+              "UNKNOWN": 5
+            },
+            "FREE": {
+              "OCCUPIED": 11253,
+              "FREE": 217444,
+              "UNKNOWN": 1212
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 243.39,
+          "p95Ms": 382.94,
+          "intervals": {
+            "precision": [
+              0.8122,
+              0.8645
+            ],
+            "recall": [
+              0.2909,
+              0.3307
+            ],
+            "f1": [
+              0.4335,
+              0.4728
+            ],
+            "falseVacancyRate": [
+              0.6693,
+              0.7091
+            ],
+            "unknownRate": [
+              0.0012,
+              0.0049
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR04": {
+          "images": 571,
+          "days": 4,
+          "clusters": 4,
+          "baysTotal": 15961,
+          "medianBaysPerImage": 28,
+          "precision": 0.964,
+          "recall": 0.9117,
+          "f1": 0.9371,
+          "falseVacancyRate": 0.0883,
+          "falseVacancyCount": 922,
+          "trueOccupiedCount": 10441,
+          "unknownRate": 0.0009,
+          "unknownCount": 15,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 9519,
+              "FREE": 922,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 355,
+              "FREE": 5150,
+              "UNKNOWN": 15
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 265.92,
+          "p95Ms": 358.15,
+          "intervals": {
+            "precision": [
+              0.9578,
+              0.9799
+            ],
+            "recall": [
+              0.8742,
+              0.9462
+            ],
+            "f1": [
+              0.924,
+              0.9527
+            ],
+            "falseVacancyRate": [
+              0.0538,
+              0.1258
+            ],
+            "unknownRate": [
+              0.0,
+              0.0025
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR05": {
+          "images": 600,
+          "days": 5,
+          "clusters": 5,
+          "baysTotal": 23946,
+          "medianBaysPerImage": 40,
+          "precision": 0.938,
+          "recall": 0.87,
+          "f1": 0.9027,
+          "falseVacancyRate": 0.13,
+          "falseVacancyCount": 1754,
+          "trueOccupiedCount": 13496,
+          "unknownRate": 0.0,
+          "unknownCount": 0,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 11742,
+              "FREE": 1754,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 776,
+              "FREE": 9674,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 273.12,
+          "p95Ms": 399.38,
+          "intervals": {
+            "precision": [
+              0.9095,
+              0.9556
+            ],
+            "recall": [
+              0.7698,
+              0.9746
+            ],
+            "f1": [
+              0.8527,
+              0.9496
+            ],
+            "falseVacancyRate": [
+              0.0254,
+              0.2302
+            ],
+            "unknownRate": [
+              0.0,
+              0.0
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "byWeather": {
+        "Sunny": {
+          "images": 2888,
+          "days": 31,
+          "clusters": 31,
+          "baysTotal": 226690,
+          "medianBaysPerImage": 100,
+          "precision": 0.8508,
+          "recall": 0.3999,
+          "f1": 0.5441,
+          "falseVacancyRate": 0.6,
+          "falseVacancyCount": 66455,
+          "trueOccupiedCount": 110751,
+          "unknownRate": 0.0052,
+          "unknownCount": 1187,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 44291,
+              "FREE": 66455,
+              "UNKNOWN": 5
+            },
+            "FREE": {
+              "OCCUPIED": 7770,
+              "FREE": 106987,
+              "UNKNOWN": 1182
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 249.36,
+          "p95Ms": 351.76,
+          "intervals": {
+            "precision": [
+              0.8089,
+              0.8874
+            ],
+            "recall": [
+              0.3342,
+              0.4988
+            ],
+            "f1": [
+              0.4784,
+              0.6314
+            ],
+            "falseVacancyRate": [
+              0.5012,
+              0.6657
+            ],
+            "unknownRate": [
+              0.0023,
+              0.0086
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1833,
+          "days": 17,
+          "clusters": 17,
+          "baysTotal": 149068,
+          "medianBaysPerImage": 100,
+          "precision": 0.882,
+          "recall": 0.3671,
+          "f1": 0.5184,
+          "falseVacancyRate": 0.6329,
+          "falseVacancyCount": 30870,
+          "trueOccupiedCount": 48777,
+          "unknownRate": 0.0001,
+          "unknownCount": 17,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 17907,
+              "FREE": 30870,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 2395,
+              "FREE": 97879,
+              "UNKNOWN": 17
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 264.36,
+          "p95Ms": 433.92,
+          "intervals": {
+            "precision": [
+              0.8474,
+              0.9166
+            ],
+            "recall": [
+              0.2934,
+              0.5406
+            ],
+            "f1": [
+              0.4385,
+              0.6758
+            ],
+            "falseVacancyRate": [
+              0.4594,
+              0.7066
+            ],
+            "unknownRate": [
+              0.0,
+              0.0004
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 923,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 86274,
+          "medianBaysPerImage": 100,
+          "precision": 0.8936,
+          "recall": 0.329,
+          "f1": 0.481,
+          "falseVacancyRate": 0.671,
+          "falseVacancyCount": 37993,
+          "trueOccupiedCount": 56625,
+          "unknownRate": 0.0003,
+          "unknownCount": 28,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 18632,
+              "FREE": 37993,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 2219,
+              "FREE": 27402,
+              "UNKNOWN": 28
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 227.05,
+          "p95Ms": 342.39,
+          "intervals": {
+            "precision": [
+              0.8715,
+              0.9196
+            ],
+            "recall": [
+              0.2898,
+              0.3762
+            ],
+            "f1": [
+              0.4379,
+              0.5315
+            ],
+            "falseVacancyRate": [
+              0.6238,
+              0.7102
+            ],
+            "unknownRate": [
+              0.0,
+              0.0015
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "heldOutByWeather": {
+        "Sunny": {
+          "images": 2314,
+          "days": 24,
+          "clusters": 24,
+          "baysTotal": 206289,
+          "medianBaysPerImage": 100,
+          "precision": 0.8114,
+          "recall": 0.3203,
+          "f1": 0.4593,
+          "falseVacancyRate": 0.6796,
+          "falseVacancyCount": 64393,
+          "trueOccupiedCount": 94748,
+          "unknownRate": 0.0058,
+          "unknownCount": 1187,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 30350,
+              "FREE": 64393,
+              "UNKNOWN": 5
+            },
+            "FREE": {
+              "OCCUPIED": 7053,
+              "FREE": 103306,
+              "UNKNOWN": 1182
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 245.38,
+          "p95Ms": 340.92,
+          "intervals": {
+            "precision": [
+              0.7648,
+              0.8487
+            ],
+            "recall": [
+              0.2865,
+              0.3678
+            ],
+            "f1": [
+              0.4261,
+              0.4984
+            ],
+            "falseVacancyRate": [
+              0.6322,
+              0.7135
+            ],
+            "unknownRate": [
+              0.0026,
+              0.0096
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1328,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 132780,
+          "medianBaysPerImage": 100,
+          "precision": 0.8548,
+          "recall": 0.2827,
+          "f1": 0.4249,
+          "falseVacancyRate": 0.7173,
+          "falseVacancyCount": 30386,
+          "trueOccupiedCount": 42363,
+          "unknownRate": 0.0,
+          "unknownCount": 2,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 11977,
+              "FREE": 30386,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 2034,
+              "FREE": 88381,
+              "UNKNOWN": 2
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 265.25,
+          "p95Ms": 458.95,
+          "intervals": {
+            "precision": [
+              0.8115,
+              0.878
+            ],
+            "recall": [
+              0.2403,
+              0.3097
+            ],
+            "f1": [
+              0.3736,
+              0.4525
+            ],
+            "falseVacancyRate": [
+              0.6903,
+              0.7597
+            ],
+            "unknownRate": [
+              0.0,
+              0.0
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 831,
+          "days": 8,
+          "clusters": 8,
+          "baysTotal": 83056,
+          "medianBaysPerImage": 100,
+          "precision": 0.8884,
+          "recall": 0.3129,
+          "f1": 0.4628,
+          "falseVacancyRate": 0.6871,
+          "falseVacancyCount": 37863,
+          "trueOccupiedCount": 55105,
+          "unknownRate": 0.0003,
+          "unknownCount": 28,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 17242,
+              "FREE": 37863,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 2166,
+              "FREE": 25757,
+              "UNKNOWN": 28
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 225.95,
+          "p95Ms": 306.62,
+          "intervals": {
+            "precision": [
+              0.8653,
+              0.9065
+            ],
+            "recall": [
+              0.269,
+              0.3431
+            ],
+            "f1": [
+              0.4138,
+              0.4956
+            ],
+            "falseVacancyRate": [
+              0.6569,
+              0.731
+            ],
+            "unknownRate": [
+              0.0,
+              0.0016
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
+      },
+      "originalSample": {
         "images": 225,
+        "days": 41,
+        "clusters": 41,
         "baysTotal": 12371,
         "medianBaysPerImage": 40,
         "precision": 0.9239,
@@ -635,31 +2314,120 @@
             "UNKNOWN": 0
           }
         },
-        "p50Ms": 165.83,
-        "p95Ms": 195.83
+        "p50Ms": 256.34,
+        "p95Ms": 401.49,
+        "intervals": {
+          "precision": [
+            0.8834,
+            0.9448
+          ],
+          "recall": [
+            0.4151,
+            0.7201
+          ],
+          "f1": [
+            0.5644,
+            0.815
+          ],
+          "falseVacancyRate": [
+            0.2799,
+            0.5849
+          ],
+          "unknownRate": [
+            0.0001,
+            0.0035
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      }
+    },
+    "detector-yolox-v1-untuned": {
+      "sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+      "config": {
+        "scoreThreshold": 0.25,
+        "coverageThreshold": 0.25
+      },
+      "overall": {
+        "images": 5644,
+        "days": 45,
+        "clusters": 45,
+        "baysTotal": 462032,
+        "medianBaysPerImage": 100,
+        "precision": 0.9616,
+        "recall": 0.1766,
+        "f1": 0.2984,
+        "falseVacancyRate": 0.8234,
+        "falseVacancyCount": 177982,
+        "trueOccupiedCount": 216153,
+        "unknownRate": 0.0027,
+        "unknownCount": 1232,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 38166,
+            "FREE": 177982,
+            "UNKNOWN": 5
+          },
+          "FREE": {
+            "OCCUPIED": 1525,
+            "FREE": 243127,
+            "UNKNOWN": 1227
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 248.44,
+        "p95Ms": 382.36,
+        "intervals": {
+          "precision": [
+            0.9492,
+            0.9716
+          ],
+          "recall": [
+            0.1325,
+            0.2375
+          ],
+          "f1": [
+            0.2325,
+            0.3812
+          ],
+          "falseVacancyRate": [
+            0.7625,
+            0.8675
+          ],
+          "unknownRate": [
+            0.0011,
+            0.0046
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
       },
       "inDomain": {
-        "images": 150,
-        "baysTotal": 5074,
-        "medianBaysPerImage": 32,
-        "precision": 0.957,
-        "recall": 0.9013,
-        "f1": 0.9283,
-        "falseVacancyRate": 0.0987,
-        "falseVacancyCount": 285,
-        "trueOccupiedCount": 2889,
-        "unknownRate": 0.0002,
-        "unknownCount": 1,
+        "images": 1171,
+        "days": 9,
+        "clusters": 9,
+        "baysTotal": 39907,
+        "medianBaysPerImage": 38,
+        "precision": 0.9792,
+        "recall": 0.6863,
+        "f1": 0.807,
+        "falseVacancyRate": 0.3137,
+        "falseVacancyCount": 7510,
+        "trueOccupiedCount": 23937,
+        "unknownRate": 0.0004,
+        "unknownCount": 15,
         "confusion": {
           "OCCUPIED": {
-            "OCCUPIED": 2604,
-            "FREE": 285,
+            "OCCUPIED": 16427,
+            "FREE": 7510,
             "UNKNOWN": 0
           },
           "FREE": {
-            "OCCUPIED": 117,
-            "FREE": 2067,
-            "UNKNOWN": 1
+            "OCCUPIED": 349,
+            "FREE": 15606,
+            "UNKNOWN": 15
           },
           "UNKNOWN": {
             "OCCUPIED": 0,
@@ -667,31 +2435,56 @@
             "UNKNOWN": 0
           }
         },
-        "p50Ms": 163.54,
-        "p95Ms": 179.79
+        "p50Ms": 270.09,
+        "p95Ms": 378.98,
+        "intervals": {
+          "precision": [
+            0.9658,
+            0.9862
+          ],
+          "recall": [
+            0.5877,
+            0.7763
+          ],
+          "f1": [
+            0.7346,
+            0.8641
+          ],
+          "falseVacancyRate": [
+            0.2237,
+            0.4123
+          ],
+          "unknownRate": [
+            0.0,
+            0.0012
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
       },
       "crossLot": {
-        "images": 75,
-        "baysTotal": 7297,
+        "images": 4473,
+        "days": 36,
+        "clusters": 36,
+        "baysTotal": 422125,
         "medianBaysPerImage": 100,
-        "precision": 0.8511,
-        "recall": 0.3137,
-        "f1": 0.4584,
-        "falseVacancyRate": 0.6863,
-        "falseVacancyCount": 2302,
-        "trueOccupiedCount": 3354,
-        "unknownRate": 0.0018,
-        "unknownCount": 13,
+        "precision": 0.9487,
+        "recall": 0.1131,
+        "f1": 0.2021,
+        "falseVacancyRate": 0.8869,
+        "falseVacancyCount": 170472,
+        "trueOccupiedCount": 192216,
+        "unknownRate": 0.0029,
+        "unknownCount": 1217,
         "confusion": {
           "OCCUPIED": {
-            "OCCUPIED": 1052,
-            "FREE": 2302,
-            "UNKNOWN": 0
+            "OCCUPIED": 21739,
+            "FREE": 170472,
+            "UNKNOWN": 5
           },
           "FREE": {
-            "OCCUPIED": 184,
-            "FREE": 3746,
-            "UNKNOWN": 13
+            "OCCUPIED": 1176,
+            "FREE": 227521,
+            "UNKNOWN": 1212
           },
           "UNKNOWN": {
             "OCCUPIED": 0,
@@ -699,32 +2492,230 @@
             "UNKNOWN": 0
           }
         },
-        "p50Ms": 176.85,
-        "p95Ms": 203.16
+        "p50Ms": 243.39,
+        "p95Ms": 382.94,
+        "intervals": {
+          "precision": [
+            0.9341,
+            0.9615
+          ],
+          "recall": [
+            0.1015,
+            0.1275
+          ],
+          "f1": [
+            0.1834,
+            0.2249
+          ],
+          "falseVacancyRate": [
+            0.8725,
+            0.8985
+          ],
+          "unknownRate": [
+            0.0012,
+            0.0049
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+      },
+      "byLot": {
+        "PUCPR": {
+          "images": 4473,
+          "days": 36,
+          "clusters": 36,
+          "baysTotal": 422125,
+          "medianBaysPerImage": 100,
+          "precision": 0.9487,
+          "recall": 0.1131,
+          "f1": 0.2021,
+          "falseVacancyRate": 0.8869,
+          "falseVacancyCount": 170472,
+          "trueOccupiedCount": 192216,
+          "unknownRate": 0.0029,
+          "unknownCount": 1217,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 21739,
+              "FREE": 170472,
+              "UNKNOWN": 5
+            },
+            "FREE": {
+              "OCCUPIED": 1176,
+              "FREE": 227521,
+              "UNKNOWN": 1212
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 243.39,
+          "p95Ms": 382.94,
+          "intervals": {
+            "precision": [
+              0.9341,
+              0.9615
+            ],
+            "recall": [
+              0.1015,
+              0.1275
+            ],
+            "f1": [
+              0.1834,
+              0.2249
+            ],
+            "falseVacancyRate": [
+              0.8725,
+              0.8985
+            ],
+            "unknownRate": [
+              0.0012,
+              0.0049
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR04": {
+          "images": 571,
+          "days": 4,
+          "clusters": 4,
+          "baysTotal": 15961,
+          "medianBaysPerImage": 28,
+          "precision": 0.9852,
+          "recall": 0.7142,
+          "f1": 0.8281,
+          "falseVacancyRate": 0.2858,
+          "falseVacancyCount": 2984,
+          "trueOccupiedCount": 10441,
+          "unknownRate": 0.0009,
+          "unknownCount": 15,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 7457,
+              "FREE": 2984,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 112,
+              "FREE": 5393,
+              "UNKNOWN": 15
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 265.92,
+          "p95Ms": 358.15,
+          "intervals": {
+            "precision": [
+              0.9804,
+              0.9903
+            ],
+            "recall": [
+              0.6681,
+              0.7615
+            ],
+            "f1": [
+              0.7979,
+              0.8598
+            ],
+            "falseVacancyRate": [
+              0.2385,
+              0.3319
+            ],
+            "unknownRate": [
+              0.0,
+              0.0025
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "UFPR05": {
+          "images": 600,
+          "days": 5,
+          "clusters": 5,
+          "baysTotal": 23946,
+          "medianBaysPerImage": 40,
+          "precision": 0.9743,
+          "recall": 0.6646,
+          "f1": 0.7902,
+          "falseVacancyRate": 0.3354,
+          "falseVacancyCount": 4526,
+          "trueOccupiedCount": 13496,
+          "unknownRate": 0.0,
+          "unknownCount": 0,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 8970,
+              "FREE": 4526,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 237,
+              "FREE": 10213,
+              "UNKNOWN": 0
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 273.12,
+          "p95Ms": 399.38,
+          "intervals": {
+            "precision": [
+              0.9522,
+              0.9852
+            ],
+            "recall": [
+              0.5069,
+              0.8398
+            ],
+            "f1": [
+              0.6695,
+              0.8978
+            ],
+            "falseVacancyRate": [
+              0.1602,
+              0.4931
+            ],
+            "unknownRate": [
+              0.0,
+              0.0
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        }
       },
       "byWeather": {
         "Sunny": {
-          "images": 75,
-          "baysTotal": 3997,
-          "medianBaysPerImage": 40,
-          "precision": 0.9228,
-          "recall": 0.665,
-          "f1": 0.7729,
-          "falseVacancyRate": 0.335,
-          "falseVacancyCount": 783,
-          "trueOccupiedCount": 2337,
-          "unknownRate": 0.0033,
-          "unknownCount": 13,
+          "images": 2888,
+          "days": 31,
+          "clusters": 31,
+          "baysTotal": 226690,
+          "medianBaysPerImage": 100,
+          "precision": 0.9591,
+          "recall": 0.2084,
+          "f1": 0.3425,
+          "falseVacancyRate": 0.7915,
+          "falseVacancyCount": 87661,
+          "trueOccupiedCount": 110751,
+          "unknownRate": 0.0052,
+          "unknownCount": 1187,
           "confusion": {
             "OCCUPIED": {
-              "OCCUPIED": 1554,
-              "FREE": 783,
-              "UNKNOWN": 0
+              "OCCUPIED": 23085,
+              "FREE": 87661,
+              "UNKNOWN": 5
             },
             "FREE": {
-              "OCCUPIED": 130,
-              "FREE": 1517,
-              "UNKNOWN": 13
+              "OCCUPIED": 985,
+              "FREE": 113772,
+              "UNKNOWN": 1182
             },
             "UNKNOWN": {
               "OCCUPIED": 0,
@@ -732,31 +2723,56 @@
               "UNKNOWN": 0
             }
           },
-          "p50Ms": 168.61,
-          "p95Ms": 197.09
+          "p50Ms": 249.36,
+          "p95Ms": 351.76,
+          "intervals": {
+            "precision": [
+              0.9418,
+              0.9717
+            ],
+            "recall": [
+              0.1502,
+              0.301
+            ],
+            "f1": [
+              0.2594,
+              0.4597
+            ],
+            "falseVacancyRate": [
+              0.6989,
+              0.8497
+            ],
+            "unknownRate": [
+              0.0023,
+              0.0086
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
         },
         "Cloudy": {
-          "images": 75,
-          "baysTotal": 4197,
-          "medianBaysPerImage": 40,
-          "precision": 0.9184,
-          "recall": 0.5753,
-          "f1": 0.7074,
-          "falseVacancyRate": 0.4247,
-          "falseVacancyCount": 598,
-          "trueOccupiedCount": 1408,
-          "unknownRate": 0.0002,
-          "unknownCount": 1,
+          "images": 1833,
+          "days": 17,
+          "clusters": 17,
+          "baysTotal": 149068,
+          "medianBaysPerImage": 100,
+          "precision": 0.9609,
+          "recall": 0.1855,
+          "f1": 0.311,
+          "falseVacancyRate": 0.8145,
+          "falseVacancyCount": 39727,
+          "trueOccupiedCount": 48777,
+          "unknownRate": 0.0001,
+          "unknownCount": 17,
           "confusion": {
             "OCCUPIED": {
-              "OCCUPIED": 810,
-              "FREE": 598,
+              "OCCUPIED": 9050,
+              "FREE": 39727,
               "UNKNOWN": 0
             },
             "FREE": {
-              "OCCUPIED": 72,
-              "FREE": 2716,
-              "UNKNOWN": 1
+              "OCCUPIED": 368,
+              "FREE": 99906,
+              "UNKNOWN": 17
             },
             "UNKNOWN": {
               "OCCUPIED": 0,
@@ -764,31 +2780,56 @@
               "UNKNOWN": 0
             }
           },
-          "p50Ms": 163.97,
-          "p95Ms": 194.55
+          "p50Ms": 264.36,
+          "p95Ms": 433.92,
+          "intervals": {
+            "precision": [
+              0.9357,
+              0.98
+            ],
+            "recall": [
+              0.1122,
+              0.3671
+            ],
+            "f1": [
+              0.2007,
+              0.5298
+            ],
+            "falseVacancyRate": [
+              0.6329,
+              0.8878
+            ],
+            "unknownRate": [
+              0.0,
+              0.0004
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
         },
         "Rainy": {
-          "images": 75,
-          "baysTotal": 4177,
-          "medianBaysPerImage": 40,
-          "precision": 0.9288,
-          "recall": 0.5172,
-          "f1": 0.6644,
-          "falseVacancyRate": 0.4828,
-          "falseVacancyCount": 1206,
-          "trueOccupiedCount": 2498,
-          "unknownRate": 0.0,
-          "unknownCount": 0,
+          "images": 923,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 86274,
+          "medianBaysPerImage": 100,
+          "precision": 0.9723,
+          "recall": 0.1065,
+          "f1": 0.192,
+          "falseVacancyRate": 0.8935,
+          "falseVacancyCount": 50594,
+          "trueOccupiedCount": 56625,
+          "unknownRate": 0.0003,
+          "unknownCount": 28,
           "confusion": {
             "OCCUPIED": {
-              "OCCUPIED": 1292,
-              "FREE": 1206,
+              "OCCUPIED": 6031,
+              "FREE": 50594,
               "UNKNOWN": 0
             },
             "FREE": {
-              "OCCUPIED": 99,
-              "FREE": 1580,
-              "UNKNOWN": 0
+              "OCCUPIED": 172,
+              "FREE": 29449,
+              "UNKNOWN": 28
             },
             "UNKNOWN": {
               "OCCUPIED": 0,
@@ -796,97 +2837,58 @@
               "UNKNOWN": 0
             }
           },
-          "p50Ms": 165.72,
-          "p95Ms": 192.31
+          "p50Ms": 227.05,
+          "p95Ms": 342.39,
+          "intervals": {
+            "precision": [
+              0.9622,
+              0.9878
+            ],
+            "recall": [
+              0.0813,
+              0.1525
+            ],
+            "f1": [
+              0.1501,
+              0.2639
+            ],
+            "falseVacancyRate": [
+              0.8475,
+              0.9187
+            ],
+            "unknownRate": [
+              0.0,
+              0.0015
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
         }
       },
-      "byLot": {
-        "UFPR04": {
-          "images": 75,
-          "baysTotal": 2097,
-          "medianBaysPerImage": 28,
-          "precision": 0.9748,
-          "recall": 0.902,
-          "f1": 0.937,
-          "falseVacancyRate": 0.098,
-          "falseVacancyCount": 147,
-          "trueOccupiedCount": 1500,
-          "unknownRate": 0.0005,
-          "unknownCount": 1,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1353,
-              "FREE": 147,
-              "UNKNOWN": 0
-            },
-            "FREE": {
-              "OCCUPIED": 35,
-              "FREE": 561,
-              "UNKNOWN": 1
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 165.32,
-          "p95Ms": 184.79
-        },
-        "UFPR05": {
-          "images": 75,
-          "baysTotal": 2977,
-          "medianBaysPerImage": 40,
-          "precision": 0.9385,
-          "recall": 0.9006,
-          "f1": 0.9192,
-          "falseVacancyRate": 0.0994,
-          "falseVacancyCount": 138,
-          "trueOccupiedCount": 1389,
-          "unknownRate": 0.0,
-          "unknownCount": 0,
-          "confusion": {
-            "OCCUPIED": {
-              "OCCUPIED": 1251,
-              "FREE": 138,
-              "UNKNOWN": 0
-            },
-            "FREE": {
-              "OCCUPIED": 82,
-              "FREE": 1506,
-              "UNKNOWN": 0
-            },
-            "UNKNOWN": {
-              "OCCUPIED": 0,
-              "FREE": 0,
-              "UNKNOWN": 0
-            }
-          },
-          "p50Ms": 160.69,
-          "p95Ms": 178.04
-        },
-        "PUCPR": {
-          "images": 75,
-          "baysTotal": 7297,
+      "heldOutByWeather": {
+        "Sunny": {
+          "images": 2314,
+          "days": 24,
+          "clusters": 24,
+          "baysTotal": 206289,
           "medianBaysPerImage": 100,
-          "precision": 0.8511,
-          "recall": 0.3137,
-          "f1": 0.4584,
-          "falseVacancyRate": 0.6863,
-          "falseVacancyCount": 2302,
-          "trueOccupiedCount": 3354,
-          "unknownRate": 0.0018,
-          "unknownCount": 13,
+          "precision": 0.9389,
+          "recall": 0.1329,
+          "f1": 0.2328,
+          "falseVacancyRate": 0.8671,
+          "falseVacancyCount": 82152,
+          "trueOccupiedCount": 94748,
+          "unknownRate": 0.0058,
+          "unknownCount": 1187,
           "confusion": {
             "OCCUPIED": {
-              "OCCUPIED": 1052,
-              "FREE": 2302,
-              "UNKNOWN": 0
+              "OCCUPIED": 12591,
+              "FREE": 82152,
+              "UNKNOWN": 5
             },
             "FREE": {
-              "OCCUPIED": 184,
-              "FREE": 3746,
-              "UNKNOWN": 13
+              "OCCUPIED": 819,
+              "FREE": 109540,
+              "UNKNOWN": 1182
             },
             "UNKNOWN": {
               "OCCUPIED": 0,
@@ -894,9 +2896,203 @@
               "UNKNOWN": 0
             }
           },
-          "p50Ms": 176.85,
-          "p95Ms": 203.16
+          "p50Ms": 245.38,
+          "p95Ms": 340.92,
+          "intervals": {
+            "precision": [
+              0.9172,
+              0.9565
+            ],
+            "recall": [
+              0.1116,
+              0.1642
+            ],
+            "f1": [
+              0.1998,
+              0.2796
+            ],
+            "falseVacancyRate": [
+              0.8358,
+              0.8883
+            ],
+            "unknownRate": [
+              0.0026,
+              0.0096
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Cloudy": {
+          "images": 1328,
+          "days": 11,
+          "clusters": 11,
+          "baysTotal": 132780,
+          "medianBaysPerImage": 100,
+          "precision": 0.9559,
+          "recall": 0.0992,
+          "f1": 0.1798,
+          "falseVacancyRate": 0.9008,
+          "falseVacancyCount": 38159,
+          "trueOccupiedCount": 42363,
+          "unknownRate": 0.0,
+          "unknownCount": 2,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 4204,
+              "FREE": 38159,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 194,
+              "FREE": 90221,
+              "UNKNOWN": 2
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 265.25,
+          "p95Ms": 458.95,
+          "intervals": {
+            "precision": [
+              0.9221,
+              0.9847
+            ],
+            "recall": [
+              0.0807,
+              0.1219
+            ],
+            "f1": [
+              0.1488,
+              0.2165
+            ],
+            "falseVacancyRate": [
+              0.8781,
+              0.9193
+            ],
+            "unknownRate": [
+              0.0,
+              0.0
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
+        },
+        "Rainy": {
+          "images": 831,
+          "days": 8,
+          "clusters": 8,
+          "baysTotal": 83056,
+          "medianBaysPerImage": 100,
+          "precision": 0.9681,
+          "recall": 0.0897,
+          "f1": 0.1642,
+          "falseVacancyRate": 0.9103,
+          "falseVacancyCount": 50161,
+          "trueOccupiedCount": 55105,
+          "unknownRate": 0.0003,
+          "unknownCount": 28,
+          "confusion": {
+            "OCCUPIED": {
+              "OCCUPIED": 4944,
+              "FREE": 50161,
+              "UNKNOWN": 0
+            },
+            "FREE": {
+              "OCCUPIED": 163,
+              "FREE": 27760,
+              "UNKNOWN": 28
+            },
+            "UNKNOWN": {
+              "OCCUPIED": 0,
+              "FREE": 0,
+              "UNKNOWN": 0
+            }
+          },
+          "p50Ms": 225.95,
+          "p95Ms": 306.62,
+          "intervals": {
+            "precision": [
+              0.9584,
+              0.9816
+            ],
+            "recall": [
+              0.071,
+              0.1018
+            ],
+            "f1": [
+              0.1324,
+              0.1842
+            ],
+            "falseVacancyRate": [
+              0.8982,
+              0.929
+            ],
+            "unknownRate": [
+              0.0,
+              0.0016
+            ]
+          },
+          "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
         }
+      },
+      "originalSample": {
+        "images": 225,
+        "days": 41,
+        "clusters": 41,
+        "baysTotal": 12371,
+        "medianBaysPerImage": 40,
+        "precision": 0.9783,
+        "recall": 0.383,
+        "f1": 0.5505,
+        "falseVacancyRate": 0.617,
+        "falseVacancyCount": 3852,
+        "trueOccupiedCount": 6243,
+        "unknownRate": 0.0011,
+        "unknownCount": 14,
+        "confusion": {
+          "OCCUPIED": {
+            "OCCUPIED": 2391,
+            "FREE": 3852,
+            "UNKNOWN": 0
+          },
+          "FREE": {
+            "OCCUPIED": 53,
+            "FREE": 6061,
+            "UNKNOWN": 14
+          },
+          "UNKNOWN": {
+            "OCCUPIED": 0,
+            "FREE": 0,
+            "UNKNOWN": 0
+          }
+        },
+        "p50Ms": 256.34,
+        "p95Ms": 401.49,
+        "intervals": {
+          "precision": [
+            0.9563,
+            0.9867
+          ],
+          "recall": [
+            0.2064,
+            0.5193
+          ],
+          "f1": [
+            0.3406,
+            0.6793
+          ],
+          "falseVacancyRate": [
+            0.4807,
+            0.7936
+          ],
+          "unknownRate": [
+            0.0001,
+            0.0035
+          ]
+        },
+        "intervalMethod": "bootstrap over lot-days, 95% percentile interval, 2000 resamples, seed 20261203"
       }
     }
   },
