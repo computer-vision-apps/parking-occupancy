@@ -22,11 +22,14 @@ def load_benchmark_bundle(assets_dir: Path = ASSETS_DIR) -> dict:
     try:
         real_data = json.loads(real_path.read_text(encoding="utf-8"))
         synth_data = json.loads(synth_path.read_text(encoding="utf-8")) if synth_path.is_file() else None
+        latency_path = assets_dir / "latency.json"
+        latency_data = json.loads(latency_path.read_text(encoding="utf-8")) if latency_path.is_file() else None
     except (OSError, ValueError) as exc:
         raise ParkingError("evaluation_unavailable", 503) from exc
     return {
         "real": real_data,
         "synthetic": synth_data,
+        "latency": latency_data,
     }
 
 

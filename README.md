@@ -1,26 +1,29 @@
 # Parking Occupancy Vision
 
-[![CI](.github/workflows/ci.yml)](.github/workflows/ci.yml)
+[![CI](https://github.com/computer-vision-apps/parking-occupancy/actions/workflows/ci.yml/badge.svg)](https://github.com/computer-vision-apps/parking-occupancy/actions/workflows/ci.yml)
 
-Estimates which parking bays are occupied, free, or unknown in fixed-camera photos, videos, or time-lapse image sequences.
+Draw bays on a fixed-camera photo, video or photo sequence, and see which are occupied, free or unknown. It also
+shows which occupied bays an estimator wrongly calls free, which is what matters to a parking operator.
 
-![Parking bay drawing and MobileNetV3 occupancy estimates on PKLot UFPR04](docs/demo.gif)
+![Bay polygons and MobileNetV3 estimates on a held-out PKLot photo](docs/demo.gif)
 
-*Interactive bay calibration and MobileNetV3-Small inference on a held-out PKLot UFPR04 image (Almeida et al., 2015, CC BY 4.0; vehicle plate regions blurred).*
+*Drawing bays and running the CNN on a held-out PKLot photo (Almeida et al., 2015, CC BY 4.0; plates blurred).*
 
 ## What you can do
 
-- **Upload** PNG/JPEG images, short H.264 MP4 or WebM videos (up to 30 s / 300 frames), or ordered image time-lapses while byte and resolution caps enforce safety before decode.
-- **Calibrate** normalized bay polygons interactively with click-to-draw (`Enter` closes), vertex drag, bay duplication, arrow-key nudging, numeric coordinate fields, or PKLot XML and JSON import/export.
-- **Compare** four occupancy estimators behind one adapter interface (`reference-v1`, `classical-crop-v1`, fine-tuned `cnn-mobilenetv3-v1` in ONNX Runtime without PyTorch, and COCO `detector-yolox-v1` + polygon overlap).
-- **Review** smoothed occupancy counts (`● Occupied`, `◇ Free`, `△ Unknown`), confidence scores, arrival/departure timelines, and manual reviewer corrections stored in SQLite.
-- **Inspect** real-world PKLot test accuracy, false-vacancy rates, Sunny/Cloudy/Rainy weather breakdowns, unseen cross-lot generalization (`PUCPR`), CPU latency per bay count, and a 5-case failure gallery.
-- **Deploy** safely in public demo mode (`PARKING_MODE=demo`) with an always-visible warning banner, automated temporary data deletion within 30 minutes, pre-decode rate limits, and CPU budgets.
+- **Upload** a PNG or JPEG photo, a short MP4 or WebM clip (30 s or 300 frames at most), or an ordered set of photos.
+- **Draw** bay outlines with the mouse or keyboard, or import PKLot XML and JSON layouts, and export them again.
+- **Compare** four estimators on the same bays: a reference-photo baseline, a classical colour-and-edge classifier,
+  a MobileNetV3 classifier and a YOLOX vehicle detector.
+- **Review** counts, a timeline of arrivals and departures, confidence scores, and record your own corrections.
+- **Inspect** measured accuracy on real PKLot photos: pooled and on a lot the models never saw, by weather, with
+  denominators and uncertainty intervals, plus a gallery of failures.
+- **Share a demo** safely: every visitor sees only their own uploads, which are deleted within 30 minutes.
 
 ## Quick start
 
-- **Hosted demo:** `<link-to-hosted-demo>` (configuration details in [deployment guide](docs/deploy.md))
-- **Run locally (Python 3.13 + Node 22+):**
+You need Python 3.13 and Node 22 or newer. These commands were run on a fresh clone on Windows (PowerShell); on
+macOS or Linux use `.venv/bin/python`.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -30,55 +33,107 @@ npm run build
 .\.venv\Scripts\python.exe -m backend.serve --port 8040
 ```
 
-On macOS or Linux, use `.venv/bin/python` instead of `.\.venv\Scripts\python.exe`. Open `http://127.0.0.1:8040` to explore the 3 pre-packaged PKLot CC BY 4.0 sample lots and synthetic clips immediately, or optionally fetch ONNX/classical weights verified against `models/manifest.json` (`python -m tools.download_models`, `train_classical`, `train_cnn`).
+Open <http://127.0.0.1:8040>. The three-bay sample runs straight away with the built-in reference baseline. The real
+PKLot photos need one of the trained models, which are not in the repository:
+
+| Model | Get it | Tested |
+| --- | --- | --- |
+| Vehicle detector (YOLOX-s, Apache-2.0) | `python -m tools.download_models` (36 MB, checksum-verified) | yes |
+| Classical crop baseline | `python -m tools.prepare_pklot`, then `python -m tools.train_classical` | not re-run for this release |
+| CNN crop classifier | `python -m tools.prepare_pklot`, then `python -m tools.train_cnn` | not re-run for this release |
+
+`prepare_pklot` downloads the 4.9 GB PKLot archive and checks its SHA-256. The two training steps need the training
+environment: `python -m venv .venv-train` and `pip install --require-hashes -r backend/requirements-train.lock.txt`,
+then run them with that Python. Training rewrites `models/manifest.json` with your files' checksums, and your weights
+will not match the published numbers exactly. Restart the app after adding a model; the **Models you can add** panel
+in the app lists whatever is still missing.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  Media["Photo / MP4 / WebM / Time-lapse"] --> Validate["Stream & Container Validation (backend/media.py)"]
-  Validate --> Polygon["Normalized Bay Polygons (backend/vision.py)"]
-  Polygon --> Model{"Model Adapter"}
-  Model --> Reference["Reference Diff (vision.py)"]
-  Model --> Classical["HSV + Edge Classifier (classifier.py)"]
-  Model --> CNN["MobileNetV3 ONNX (cnn.py)"]
-  Model --> Detector["YOLOX-s + Polygon Overlap (detector.py)"]
-  Reference & Classical & CNN & Detector --> Smooth["3-Sample Temporal Smoother (analysis.py)"]
-  Smooth --> Store["SQLite History & UI Overlay (storage.py / web/)"]
+  Media["Photo, clip or photo set"] --> Check["Size, codec and frame checks"]
+  Check --> Bays["Normalized bay polygons"]
+  Bays --> Model{"Estimator"}
+  Model --> Reference["Reference photo difference"]
+  Model --> Classical["Colour and edge classifier"]
+  Model --> CNN["MobileNetV3 (ONNX)"]
+  Model --> Detector["YOLOX-s plus overlap"]
+  Reference & Classical & CNN & Detector --> Smooth["3-reading smoother"]
+  Smooth --> Result["Counts, timeline, SQLite history"]
 ```
 
-Uploaded or selected media is validated by header dimensions, codec, frame count, and size limits before OpenCV or PyAV decodes frames. Each frame is evaluated against saved normalized polygons scaled dynamically to the source image resolution. Crop classifiers inspect luminance, visibility, and HSV/CNN features inside each stall, while the detector adapter computes what fraction of each stall polygon is overlapped by detected vehicle boxes. Multi-frame clips pass through a consecutive-reading temporal smoother so single-frame flicker does not trigger premature vacancy changes.
+Uploads are checked for size, dimensions, codec and frame count before they are decoded. Bays are stored as fractions
+of the image, so a layout works at any resolution. Each estimator labels every bay occupied, free or unknown; the
+classifiers look at the pixels inside the bay, and the detector marks a bay occupied when a detected vehicle covers
+enough of it. Clips of three or more frames pass through a smoother so one noisy frame does not flip a bay. Model
+files are checked against `models/manifest.json` before they are loaded.
 
 ## Results
 
-Measured on **2026-12-01** on **Windows 11, AMD Ryzen 7 7840HS (single-thread CPU), Python 3.13.15** across **225 held-out PKLot test images (12,371 bays, median 40 bays/image)** split by whole calendar days (`UFPR04` + `UFPR05` training lots vs unseen `PUCPR` cross-lot holdout).
+Measured on every image in the held-out PKLot test days: 5,644 photos, 462,032 bays and 45 camera-days (9 days on UFPR04 and UFPR05, 36 on the held-out lot PUCPR). Hardware: AMD Ryzen 7 7840HS, 31 GB, Windows 11, Python 3.13, one CPU process (no GPU). Date: 2026-12-03.
+Intervals are 95% bootstrap intervals that resample whole camera-days.
 
-| Model | Precision | Recall | F1 | False vacancy | Unknown | In-domain F1 | Unseen PUCPR F1 | CPU p50 / p95 ms |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `cnn-mobilenetv3-v1` | 99.6% | 99.7% | 99.7% | 0.1% (7/6,243) | 0.3% | 99.9% | 99.5% | 57.3 / 137.5 ms |
-| `classical-crop-v1` | 97.9% | 88.6% | 93.0% | 9.6% (598/6,243) | 1.5% | 92.3% | 93.6% | 24.9 / 38.3 ms |
-| `detector-yolox-v1` | 92.4% | 58.6% | 71.7% | 41.4% (2,587/6,243) | 0.1% | 92.8% | 45.8% | 165.8 / 195.8 ms |
+<!-- results:start -->
+| Model | F1, all test days | F1, held-out lot | Occupied bays called free, held-out lot | CPU ms per image, p50 / p95 |
+| --- | --- | --- | --- | --- |
+| Classical crop baseline | 92.3% (91.0%–93.4%) | 92.3% (90.9%–93.5%) | 9.7% (18,671/192,216) | 34.2 / 55.0 |
+| CNN crop classifier (MobileNetV3) | 99.4% (99.2%–99.6%) | 99.4% (99.1%–99.6%) | 0.3% (612/192,216) | 44.3 / 154.5 |
+| Vehicle detector (YOLOX-s), tuned | 52.3% (47.4%–58.3%) | 45.3% (43.4%–47.3%) | 69.0% (132,642/192,216) | 225.1 / 296.8 |
+| Vehicle detector (YOLOX-s), untuned | 29.8% (23.2%–38.1%) | 20.2% (18.3%–22.5%) | 88.7% (170,472/192,216) | 225.1 / 296.8 |
+<!-- results:end -->
 
-See the **Evaluation** section in the web app, [assets/evaluation-real.json](assets/evaluation-real.json), and [test check logs](docs/evidence/latest-checks.md) for weather breakdowns, 3x3 confusion matrices, per-bay-count scaling, failure gallery cards, and synthetic clip timing.
+PUCPR was never used for training or tuning. "Occupied bays called free" is the number operators care about: the
+denominator is the occupied bays in that view. The classifiers were trained on the other two lots, the detector was
+not trained here, and the untuned row shows it without the thresholds picked on validation photos. Full tables
+(weather, per-lot, denominators, latency workload, label sources and how the test set was used) are in
+[docs/evaluation.md](docs/evaluation.md).
 
 ## Limitations
 
-- Zero-shot COCO `detector-yolox-v1` misses small distant vehicles on high wide-angle cameras (`PUCPR` cross-lot false vacancy 68.6% after 640px downscaling).
-- Fixed overhead geometry is assumed: extreme side views, snow, or uncalibrated camera PTZ movement require re-drawing bay polygons.
-- `cnn-mobilenetv3-v1` can confuse matte dark vehicles in rain with wet asphalt or interpret hard neighboring car shadows across empty bays (see [docs/failures/](docs/failures/)).
-- Temporal smoothing requires clips of 3 frames or more; single uploaded photos skip smoothing and show raw predictions directly.
+- Accuracy is measured on three PKLot cameras in daytime in Curitiba, Brazil, and only one of them (PUCPR) was held out. Night, snow, side-on cameras and other countries are untested.
+- The reference baseline needs an empty-lot photo. Only the three-bay sample has one, so on real photos and your uploads it shows every bay as unknown until you add a trained model.
+- The trained classical and CNN weights are not published. Training takes the 4.9 GB dataset and produces slightly different weights than the ones behind the table.
+- The YOLOX detector misses small, distant cars on wide, high cameras: on PUCPR it calls 69% of occupied bays free.
+- The CNN is weakest in strong sun and hard shadows, and on dark cars in rain (see the [failure gallery](docs/failures/)).
+- Cameras must stay put. If the view moves, redraw the bays.
+- The public demo is not for private photos. The container image has not been built or run on the development machine, and no screen-reader session has been done.
 
-## Project layout, checks, and credits
+## Project layout
 
-| Path | Role |
+| Path | Contents |
 | --- | --- |
-| [backend/](backend/) | Validation (`media.py`, `boundary.py`, `uploads.py`), adapters (`vision.py`, `classifier.py`, `cnn.py`, `detector.py`), persistence (`storage.py`), demo guardrails (`demo_guard.py`), HTTP API (`app.py`) |
-| [web/](web/), [public/](public/) | Accessible React/TypeScript dashboard, canvas editor, Evaluation screen, and text catalog (`parking-occupancy.model.json`) |
-| [tools/](tools/) | Dataset splitter (`prepare_pklot.py`), offline trainers (`train_classical.py`, `train_cnn.py`, `tune_detector.py`), evaluators (`evaluate_real.py`, `evaluate.py`), gallery and sample exporters |
-| [exercises/](exercises/) | Practice programming tasks (`pytest -m exercise`) paired with [docs/learning.md](docs/learning.md) |
-| [migrations/](migrations/), [models/](models/), [assets/](assets/) | Versioned SQLite schema, SHA-256 model manifest, attributed sample images/clips, real & synthetic metrics |
+| [backend/](backend/) | API, media checks, estimators, model registry, SQLite store |
+| [web/](web/), [public/](public/) | React app and all of its text (`parking-occupancy.model.json`) |
+| [tools/](tools/) | Dataset preparation, training, evaluation, latency measurement |
+| [tests/](tests/) | Python and browser tests |
+| [models/](models/), [assets/](assets/), [migrations/](migrations/) | Model checksums, samples and results, database schema |
+| [exercises/](exercises/) | Practice tasks for the [learning guide](docs/learning.md) |
 
-- **Run verification suite:** `.venv\Scripts\python.exe -m pytest --cov=backend --cov-branch --cov-fail-under=90`, `.venv\Scripts\python.exe -m ruff check backend tools tests`, `.venv\Scripts\python.exe -m mypy backend`, `npm run lint`, `npm run build`, `npm run test:browser`.
-- **Documentation:** [User Guide](docs/user-guide.md) · [Architecture](docs/architecture.md) · [Learning Guide](docs/learning.md) · [Deployment](docs/deploy.md) · [Dataset Register](docs/dataset-register.md) · [Photo Protocol](docs/photo-protocol.md) · [Check Logs](docs/evidence/latest-checks.md).
-- **Releases:** No tagged prebuilt releases are published yet; run from source or build with `Dockerfile`.
-- **License & credits:** Source code under the [MIT License](LICENSE) (Copyright (c) 2026 Gopichand). Real parking imagery from **PKLot** ([Almeida et al., 2015](https://web.inf.ufpr.br/vri/databases/parking-lot-database/), CC BY 4.0). Pretrained backbone from torchvision **MobileNetV3-Small** (BSD-3-Clause); detector from **YOLOX-s** (Apache-2.0); runtime powered by OpenCV (Apache-2.0), PyAV (BSD-3-Clause), and ONNX Runtime (MIT).
+## Development and tests
+
+Run from the repository root with the Python above (add `pip install --require-hashes -r backend/requirements-dev.lock.txt`):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest --cov=backend --cov-branch --cov-fail-under=90
+.\.venv\Scripts\python.exe -m ruff check backend tools tests exercises
+.\.venv\Scripts\python.exe -m mypy backend tools
+npm run lint; npm run build; npm run test:config; npm run test:browser
+```
+
+The browser tests need `npx playwright install chromium` (or set `CV04_BROWSER` to a Chromium-based browser) and run
+at desktop width and at 320 px. CI runs the same checks on every push to `main` and `v2/**`/`v3/**` branches. There are no
+tagged releases.
+
+## Documentation
+
+[User guide](docs/user-guide.md) · [Architecture](docs/architecture.md) · [Evaluation](docs/evaluation.md) ·
+[Deployment](docs/deploy.md) · [Datasets](docs/dataset-register.md) · [Learning guide](docs/learning.md) ·
+[Check records](docs/evidence/latest-checks.md)
+
+## License and credits
+
+Code: [MIT](LICENSE). Photos: **PKLot**, Almeida, Oliveira, Silva Jr, Britto Jr and Koerich (2015), *PKLot – A robust
+dataset for parking lot classification*, Expert Systems with Applications 42(11), CC BY 4.0. Models: **MobileNetV3-Small**
+ImageNet weights from torchvision (BSD-3-Clause), fine-tuned here; **YOLOX-s** by Megvii (Apache-2.0). Runtime: OpenCV
+(Apache-2.0), PyAV (BSD-3-Clause), ONNX Runtime (MIT), FastAPI (MIT), React (MIT).

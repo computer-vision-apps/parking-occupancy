@@ -49,6 +49,8 @@ export type SplitSummary = {
   unknownRate: number; unknownCount: number
   confusion: Record<State, Record<State, number>>
   p50Ms: number; p95Ms: number
+  days: number
+  intervals: Record<"precision" | "recall" | "f1" | "falseVacancyRate" | "unknownRate", [number, number]>
 }
 export type RealModelReport = {
   sha256: string
@@ -56,7 +58,13 @@ export type RealModelReport = {
   inDomain: SplitSummary
   crossLot: SplitSummary
   byWeather: Record<string, SplitSummary>
+  heldOutByWeather: Record<string, SplitSummary>
   byLot: Record<string, SplitSummary>
+}
+export type LatencySummary = { images: number; p50Ms: number; p95Ms: number; medianBays: number; msPerBay: number }
+export type LatencyReport = {
+  workload: string; hardware: string
+  models: Record<string, { all: LatencySummary; byLot: Record<string, LatencySummary> }>
 }
 export type FailureGalleryItem = {
   id: string; filename: string; modelId: string; lot: string; weather: string
@@ -76,10 +84,14 @@ export type RealEvaluationBundle = {
   lotId: string
   real: {
     schemaVersion: number; generatedAtUtc: string; dataset: string; hardware: string; python: string
-    splits: { trainLots: string[]; crossLotHoldout: string; inDomainImagesEvaluated: number; crossLotImagesEvaluated: number }
+    splits: {
+      trainLots: string[]; crossLotHoldout: string; inDomainImagesEvaluated: number; crossLotImagesEvaluated: number
+      lots: Record<string, { images: number; bays: number; days: number }>
+    }
     models: Record<string, RealModelReport>
     failureGallery?: FailureGalleryItem[]
   }
+  latency: LatencyReport | null
   synthetic: {
     schemaVersion: number; dataset: string; python: string
     models: Record<string, {

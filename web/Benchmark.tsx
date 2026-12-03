@@ -18,14 +18,13 @@ function modelLabel(id: string): string {
   return t(id as Key)
 }
 
-function formatSummaryRow(s: SplitSummary) {
-  return <>
-    <td>{percent(s.precision)}</td>
-    <td>{percent(s.recall)}</td>
-    <td>{percent(s.f1)}</td>
-    <td>{percent(s.falseVacancyRate)}</td>
-    <td>{percent(s.unknownRate)}</td>
-  </>
+function interval(value: number, range: [number, number]) {
+  return `${percent(value)} (${percent(range[0])}–${percent(range[1])})`
+}
+
+function called(summary: SplitSummary) {
+  return `${percent(summary.falseVacancyRate)} (${summary.falseVacancyCount.toLocaleString()}/` +
+    `${summary.trueOccupiedCount.toLocaleString()})`
 }
 
 export function Benchmark() {
@@ -79,21 +78,35 @@ export function Benchmark() {
         dataset: real.dataset,
         trainLots: real.splits.trainLots.join(" + "),
         crossLot: real.splits.crossLotHoldout,
-        inDomain: real.splits.inDomainImagesEvaluated,
-        crossLotCount: real.splits.crossLotImagesEvaluated,
+        images: (real.splits.inDomainImagesEvaluated + real.splits.crossLotImagesEvaluated).toLocaleString(),
+        bays: Object.values(real.splits.lots).reduce((sum, lot) => sum + lot.bays, 0).toLocaleString(),
+        days: Object.values(real.splits.lots).reduce((sum, lot) => sum + lot.days, 0),
       })}</p>
 
-      <ScrollTable label={t("evalOverviewTable")} caption={t("evalOverviewTable")} headings={[
-        t("model"), t("precision"), t("recall"), t("evalF1"),
-        t("falseVacancy"), t("unknownCoverage"), t("evalInDomainF1"), t("evalCrossLotF1"), t("evalLatencyBays"),
+      <ScrollTable label={t("evalDataTable")} caption={t("evalDataTable")} headings={[
+        t("evalLot"), t("evalRole"), t("evalImagesDays"), t("evalBays"),
       ]}>
-        {Object.entries(real.models).map(([id, r]) => r ? <tr key={id}>
-          <th scope="row">{modelLabel(id)}</th>
-          {formatSummaryRow(r.overall)}
-          <td>{percent(r.inDomain.f1)}</td>
-          <td>{percent(r.crossLot.f1)}</td>
-          <td>{r.overall.p50Ms} / {r.overall.p95Ms} ms ({r.overall.medianBaysPerImage})</td>
-        </tr> : null)}
+        {Object.entries(real.splits.lots).map(([lot, facts]) => <tr key={lot}>
+          <th scope="row">{lot}</th>
+          <td>{t(real.splits.trainLots.includes(lot) ? "evalRoleTrain" : "evalRoleHeldOut")}</td>
+          <td>{facts.images.toLocaleString()} / {facts.days}</td>
+          <td>{facts.bays.toLocaleString()}</td>
+        </tr>)}
+      </ScrollTable>
+
+      <ScrollTable label={t("evalOverviewTable")} caption={t("evalOverviewTable")} headings={[
+        t("model"), t("evalInDomainF1"), t("evalCrossLotF1"), t("evalHeldOutFree"), t("evalLatencyBays"),
+      ]}>
+        {Object.entries(real.models).map(([id, r]) => {
+          const speed = bundle?.latency?.models[id.replace("-untuned", "")]?.all
+          return <tr key={id}>
+            <th scope="row">{modelLabel(id)}</th>
+            <td>{interval(r.overall.f1, r.overall.intervals.f1)}</td>
+            <td>{interval(r.crossLot.f1, r.crossLot.intervals.f1)}</td>
+            <td>{called(r.crossLot)}</td>
+            <td>{speed ? `${speed.p50Ms} / ${speed.p95Ms}` : "–"}</td>
+          </tr>
+        })}
       </ScrollTable>
 
       {activeReport && <>
@@ -109,37 +122,52 @@ export function Benchmark() {
           <ScrollTable label={t("evalConfusionMatrix")} caption={t("evalConfusionMatrix")} headings={[t("actual"), ...states.map(s => t(s))]}>
             {states.map(actual => <tr key={actual}>
               <th scope="row">{t(actual)}</th>
-              {states.map(pred => <td key={pred}>{activeReport.overall.confusion[actual][pred]}</td>)}
+              {states.map(pred => <td key={pred}>{activeReport.overall.confusion[actual][pred].toLocaleString()}</td>)}
             </tr>)}
           </ScrollTable>
 
           <ScrollTable label={t("evalWeatherTable")} caption={t("evalWeatherTable")} headings={[
-            t("evalWeather"), t("precision"), t("recall"), t("evalF1"), t("falseVacancy"), t("unknownCoverage"),
+            t("evalWeather"), t("evalImagesDays"), t("evalOccupiedBays"), t("evalF1"), t("falseVacancy"),
           ]}>
             {(Object.entries(activeReport.byWeather) as [string, SplitSummary | undefined][]).map(([weather, summary]) =>
               summary ? <tr key={weather}>
                 <th scope="row">{weather}</th>
-                {formatSummaryRow(summary)}
+                <td>{summary.images.toLocaleString()} / {summary.days}</td>
+                <td>{summary.trueOccupiedCount.toLocaleString()}</td>
+                <td>{interval(summary.f1, summary.intervals.f1)}</td>
+                <td>{called(summary)}</td>
               </tr> : null
             )}
           </ScrollTable>
         </div>
 
         <ScrollTable label={t("evalLotTable")} caption={t("evalLotTable")} headings={[
-          t("evalLot"), t("evalBaysPerImage"), t("precision"), t("recall"), t("evalF1"), t("falseVacancy"), t("evalCpuRange"),
+          t("evalLot"), t("evalImagesDays"), t("precision"), t("recall"), t("evalF1"), t("falseVacancy"),
         ]}>
           {(Object.entries(activeReport.byLot) as [string, SplitSummary | undefined][]).map(([lot, summary]) =>
             summary ? <tr key={lot}>
               <th scope="row">{lot}</th>
-              <td>{summary.medianBaysPerImage}</td>
-              <td>{percent(summary.precision)}</td>
-              <td>{percent(summary.recall)}</td>
-              <td>{percent(summary.f1)}</td>
-              <td>{percent(summary.falseVacancyRate)}</td>
-              <td>{summary.p50Ms} / {summary.p95Ms} ms</td>
+              <td>{summary.images.toLocaleString()} / {summary.days}</td>
+              <td>{interval(summary.precision, summary.intervals.precision)}</td>
+              <td>{interval(summary.recall, summary.intervals.recall)}</td>
+              <td>{interval(summary.f1, summary.intervals.f1)}</td>
+              <td>{called(summary)}</td>
             </tr> : null
           )}
         </ScrollTable>
+      </>}
+
+      {bundle?.latency && <>
+        <ScrollTable label={t("evalLatencyTable")} caption={t("evalLatencyTable")} headings={[
+          t("model"), t("evalLot"), t("evalBaysPerImage"), t("evalCpuRange"), t("evalMsPerBay"),
+        ]}>
+          {Object.entries(bundle.latency.models).flatMap(([id, report]) =>
+            Object.entries(report.byLot).map(([lot, s]) => <tr key={id + lot}>
+              <th scope="row">{modelLabel(id)}</th><td>{lot}</td><td>{s.medianBays}</td>
+              <td>{s.p50Ms} / {s.p95Ms}</td><td>{s.msPerBay}</td>
+            </tr>))}
+        </ScrollTable>
+        <p className="muted">{t("evalLatencyNote", { workload: bundle.latency.workload })}</p>
       </>}
 
       {real.failureGallery && real.failureGallery.length > 0 && <div className="failure-section">

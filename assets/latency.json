@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "generatedAtUtc": "2026-12-03T15:17:06+00:00",
+  "revision": "4cd01ffad93ca7d51ef19f9b9aace8ecd1979d78",
+  "hardware": "AMD Ryzen 7 7840HS (8 cores, 16 threads), 31 GB RAM, Windows 11",
+  "python": "3.13.15",
+  "onnxruntime": "1.32.0",
+  "workload": "30 PKLot test images from each of UFPR04 and PUCPR (1280x720), one image at a time, one process, OpenCV on 1 thread, ONNX Runtime 2 intra-op threads, 3 untimed warm-up images, nothing else running. Each image is timed once; time covers all bays of the image.",
+  "logicalCpus": 16,
+  "command": "python -m tools.measure_latency --hardware AMD Ryzen 7 7840HS (8 cores, 16 threads), 31 GB RAM, Windows 11",
+  "models": {
+    "classical-crop-v1": {
+      "all": {
+        "images": 60,
+        "p50Ms": 34.2,
+        "p95Ms": 55.0,
+        "medianBays": 28,
+        "msPerBay": 0.6
+      },
+      "byLot": {
+        "UFPR04": {
+          "images": 30,
+          "p50Ms": 29.0,
+          "p95Ms": 38.5,
+          "medianBays": 28,
+          "msPerBay": 1.06
+        },
+        "PUCPR": {
+          "images": 30,
+          "p50Ms": 45.3,
+          "p95Ms": 56.1,
+          "medianBays": 100,
+          "msPerBay": 0.46
+        }
+      }
+    },
+    "cnn-mobilenetv3-v1": {
+      "all": {
+        "images": 60,
+        "p50Ms": 44.3,
+        "p95Ms": 154.5,
+        "medianBays": 28,
+        "msPerBay": 1.31
+      },
+      "byLot": {
+        "UFPR04": {
+          "images": 30,
+          "p50Ms": 38.9,
+          "p95Ms": 44.3,
+          "medianBays": 28,
+          "msPerBay": 1.37
+        },
+        "PUCPR": {
+          "images": 30,
+          "p50Ms": 124.2,
+          "p95Ms": 158.7,
+          "medianBays": 100,
+          "msPerBay": 1.29
+        }
+      }
+    },
+    "detector-yolox-v1": {
+      "all": {
+        "images": 60,
+        "p50Ms": 225.1,
+        "p95Ms": 296.8,
+        "medianBays": 28,
+        "msPerBay": 3.82
+      },
+      "byLot": {
+        "UFPR04": {
+          "images": 30,
+          "p50Ms": 225.5,
+          "p95Ms": 264.6,
+          "medianBays": 28,
+          "msPerBay": 8.19
+        },
+        "PUCPR": {
+          "images": 30,
+          "p50Ms": 225.1,
+          "p95Ms": 301.3,
+          "medianBays": 100,
+          "msPerBay": 2.51
+        }
+      }
+    }
+  }
+}

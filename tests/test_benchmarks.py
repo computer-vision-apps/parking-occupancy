@@ -32,6 +32,13 @@ def test_real_evaluation_endpoint_and_failure_gallery_images(tmp_path: Path):
         gallery = body["real"]["failureGallery"]
         assert 3 <= len(gallery) <= 5
         assert body["synthetic"]["dataset"].startswith("Synthetic")
+        cnn = body["real"]["models"]["cnn-mobilenetv3-v1"]
+        assert body["real"]["schemaVersion"] == 2
+        assert cnn["crossLot"]["days"] == 36 and cnn["crossLot"]["falseVacancyCount"] <= cnn["crossLot"]["trueOccupiedCount"]
+        low, high = cnn["crossLot"]["intervals"]["f1"]
+        assert low <= cnn["crossLot"]["f1"] <= high
+        assert "detector-yolox-v1-untuned" in body["real"]["models"]
+        assert body["latency"]["models"]["cnn-mobilenetv3-v1"]["all"]["images"] > 0
 
         img_res = client.get(f"/media/failures/{gallery[0]['filename']}")
         assert img_res.status_code == 200
