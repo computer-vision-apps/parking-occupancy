@@ -32,7 +32,7 @@ flowchart TB
 | Component | Path | Responsibility |
 | --- | --- | --- |
 | Request boundary | [backend/boundary.py](../backend/boundary.py) | Host, Origin and Fetch Metadata checks; security headers; body size limits while streaming; in demo mode, rate limits and a concurrency gate before any decoding |
-| Visitor scope | [backend/visitors.py](../backend/visitors.py) | Demo only: reads or mints the visitor cookie and sets the request's owner. Outside demo mode the owner is always `local` |
+| Visitor scope | [backend/visitors.py](../backend/visitors.py) | Demo only: reads or mints the visitor cookie and sets the request's `owner` value. Outside demo mode `owner` is always `local` |
 | Demo policy | [backend/demo_guard.py](../backend/demo_guard.py) | Demo switch, bind-host guard, sliding-window limiter, retention, upload caps, upload folder cleanup |
 | HTTP service | [backend/app.py](../backend/app.py), [serve.py](../backend/serve.py) | Routes, catalog, startup, retention sweep |
 | Media | [backend/media.py](../backend/media.py), [uploads.py](../backend/uploads.py) | Header checks, PyAV decode with frame and byte caps, streaming uploads |
@@ -121,7 +121,7 @@ the visitor token in demo mode.
 | --- | --- | --- |
 | `sources` | `source_id` | Uploads only; `owner`, media path, content hash, expiry |
 | `calibrations` | `(owner, camera, version)` | Saved polygons per revision, 1–256 |
-| `runs` | `run_id`; unique `(owner, source, source_hash, version, model)` | Final states, evaluation and timing. `run_id` is a hash that includes the owner |
+| `runs` | `run_id`; unique `(owner, source, source_hash, version, model)` | Final states, evaluation and timing. `run_id` is a hash that includes `owner` |
 | `state_events` | `(run_id, frame, space_id)` | State transitions; cascades with the run |
 | `corrections` | `(run_id, frame, space_id, label)` | Reviewer labels; cascades with the run |
 
@@ -163,7 +163,7 @@ bootstrap by lot-day. Report the pooled and held-out-lot results side by side, w
 ### Decision 5: Visitor ownership in the public demo
 **Context:** The demo had one shared lot: any visitor could list, fetch and score another visitor's uploads, and
 calibrations and runs on the public samples were shared.
-**Decision:** Each browser gets an unguessable HttpOnly cookie. The server keeps only its SHA-256 as the owner of
+**Decision:** Each browser gets an unguessable HttpOnly cookie. The server keeps only its SHA-256 as the `owner` of
 uploads, calibrations, runs and corrections. Samples stay public and read-only, but calibrations and runs on them are
 per owner. One visitor keeps at most 3 uploads (a new one replaces their oldest). When the demo holds its maximum
 (12), new uploads get `429 demo_capacity` instead of evicting someone else. Two visitor cookies are rejected.
@@ -182,14 +182,14 @@ owner decision because it is a release.
 
 ## Security and privacy
 
-- **Local mode:** binds to `127.0.0.1` only and rejects non-loopback clients, other Hosts, foreign Origins and
+- **Local mode:** binds to `127.0.0.1` only and rejects clients that are not on this computer, other Hosts, foreign Origins and
   cross-site requests. Demo mode may bind `0.0.0.0` only when explicitly enabled.
 - **Uploads:** size is counted while streaming, then dimensions, codec and frame count are checked before decoding.
   Folders are random; resolved paths must stay under the upload root.
 - **Models:** hash-checked before use, as described in Decision 2.
 - **Headers:** CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'`,
   `no-store`, `nosniff`, no referrer. The visitor cookie is HttpOnly, SameSite=Lax, and Secure on HTTPS or any
-  non-loopback host.
+  non-local host.
 - **Privacy:** uploads are deleted after at most 30 minutes in demo mode and are never shown to other visitors. No
   plate reading or tracking. Published sample and gallery images have plates blurred. Nothing leaves the process.
 - **Rate limits:** demo mode limits requests per client address and total concurrent heavy work before decoding.
