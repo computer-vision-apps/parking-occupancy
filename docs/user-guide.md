@@ -103,6 +103,8 @@ The summary banner updates to **Recent replay**, bay cards show counts per state
 
 ![Main workspace showing MobileNetV3 classification results on UFPR04](dashboard.png)
 
+![The model list with the steps for models that are not installed](guide-models.png)
+
 ### How it works
 Every model implements the shared `OccupancyAdapter` interface in [backend/vision.py](../backend/vision.py):
 - **CNN crop classifier (`cnn-mobilenetv3-v1`):** Warps each bay crop to `128×128` RGB, checks brightness/visibility thresholds, and runs batched ONNX Runtime inference ([backend/cnn.py](../backend/cnn.py)).
@@ -222,23 +224,25 @@ Direct model comparison pairs runs created on the same calibration revision and 
 ## 9. Using the evaluation screen
 
 ### What it does
-Displays the real-world PKLot test benchmark by default—precision, recall, F1, false-vacancy rate, unknown rate, 3×3 confusion matrix, Sunny/Cloudy/Rainy weather breakdown, unseen cross-lot performance (`PUCPR`), per-bay-count CPU latency, and a 5-case plate-blurred failure gallery—plus a toggle for labeled synthetic video timing.
+Shows how well each model did on real PKLot photos: F1 for all test days and for the held-out lot (PUCPR, never used for training), how many occupied bays each model called free, results by weather and by lot, the confusion matrix, CPU time on a fixed workload, and a gallery of failures. A second tab shows timing on synthetic clips.
 
 ### When to use it
-Before choosing which model to deploy or to understand exact failure modes under shadows, rain glare, and distant small stalls.
+Before choosing a model, or to see where a model fails: shadows, rain, or small distant cars.
 
 ### How to use it
-1. Click **Evaluation** in the top navigation bar (or scroll to `#evaluation`).
-2. Compare all three models in **Real-lot model comparison**, switch **Inspect breakdown for model** to view its confusion matrix, weather table, and lot scaling (`UFPR04` ~28 bays, `UFPR05` ~40 bays, `PUCPR` ~100 bays), and examine the **Real-lot failure gallery**.
-3. Click **Synthetic video timing (not real footage)** to inspect arrival/departure transition delays on the 14 synthetic 3-bay clips.
+1. Click **Evaluation** in the top navigation bar.
+2. Read **Test photos by camera lot** first: it shows how many photos and how many separate days stand behind each number.
+3. Compare models in **Real-lot model comparison**. Numbers in brackets are 95% intervals.
+4. Pick a model under **Inspect breakdown for model** to see its confusion matrix, weather table and per-lot table.
+5. Open **Synthetic video timing (not real footage)** to see how quickly state changes were detected on generated clips.
 
 ### What you see
-Real PKLot metrics load immediately with precision/recall/F1, `p50 / p95 ms` with median bay count in parentheses, and five annotated failure gallery cards (`docs/failures/*.png`). Switching tabs displays a clearly labeled notice separating procedural clip timing from real lot accuracy.
+Every rate shows its counts: "0.3% (612/192,216)" means 612 of 192,216 occupied bays were called free. "Photos / days" shows how many photos came from how many separate camera-days; a small number of days means a wide interval. The default-threshold detector row is the untuned baseline.
 
-![Evaluation view comparing PKLot models, confusion matrix, and weather breakdown](guide-evaluation.png)
+![Evaluation tables for the PKLot test photos](guide-evaluation.png)
 
 ### How it works
-Static evaluation results are generated offline by [tools/evaluate_real.py](../tools/evaluate_real.py) and [tools/build_gallery.py](../tools/build_gallery.py) from frozen whole-day PKLot test splits, served by [backend/benchmarks.py](../backend/benchmarks.py), and rendered in [web/Benchmark.tsx](../web/Benchmark.tsx).
+[tools/evaluate_real.py](../tools/evaluate_real.py) scores every test photo once per model and keeps the per-photo counts. [tools/eval_stats.py](../tools/eval_stats.py) turns them into rates and intervals by redrawing whole camera-days, because photos from one day look alike. The app reads the saved results through [backend/benchmarks.py](../backend/benchmarks.py) and draws them in [web/Benchmark.tsx](../web/Benchmark.tsx). The method, label sources and how the test set was used are in [evaluation.md](evaluation.md).
 
 ### Limits
-PKLot captures fixed Brazilian daytime/overcast lots (`UFPR04`, `UFPR05`, `PUCPR`). Nighttime floodlights, heavy snow, and extreme side-angle street parking are not represented in the benchmark numbers.
+The photos come from three daytime cameras in Brazil, and only one lot was held out. Night, snow and side-on views are not covered. The results show the trained models used here, which are not in the repository.

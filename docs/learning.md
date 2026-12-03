@@ -36,11 +36,11 @@ Two fundamentally different computer-vision architectures solve parking occupanc
 | Property | Per-bay crop classifier (`backend/cnn.py`) | Single-pass object detector (`backend/detector.py`) |
 | --- | --- | --- |
 | Inference unit | One warped `128 × 128` crop per bay (`N` batches) | One full resized `640 × 640` frame |
-| CPU scaling (`UFPR04` 28 bays vs `PUCPR` 100 bays) | `43.4 ms -> 121.4 ms` p50 (scales with bay count) | `165.3 ms -> 176.9 ms` p50 (nearly constant) |
+| CPU scaling (`UFPR04` 28 bays vs `PUCPR` 100 bays) | `38.9 ms -> 124.2 ms` p50 (scales with bay count) | `225.5 ms -> 225.1 ms` p50 (constant) |
 | Sensitivity to bay count / distance | Preserves full local stall pixel texture regardless of distance | Shrinks a `1280 × 720` lot to `640 × 360`; small stalls become ~20 px wide |
-| Cross-lot accuracy (`PUCPR`) | `99.5%` F1 (`0.15%` false vacancy) | `45.8%` F1 (`68.6%` false vacancy) |
+| Held-out lot (`PUCPR`, every test photo) | `99.4%` F1 (`0.3%` called free) | `45.3%` F1 (`69.0%` called free) |
 
-**Key lesson:** Per-bay classification allocates equal `128 × 128` spatial resolution to every known stall, making it dramatically more resilient when cameras sit far above wide lots (`PUCPR`). Detection shines only where bays shift dynamically or vehicle classes matter on close-up feeds (`UFPR04` `93.7%` F1).
+**Key lesson:** Per-bay classification allocates equal `128 × 128` spatial resolution to every known stall, making it dramatically more resilient when cameras sit far above wide lots (`PUCPR`). Detection shines only where bays shift dynamically or vehicle classes matter on close-up feeds (`UFPR04`/`UFPR05` `91.8%` F1).
 
 ---
 
@@ -83,7 +83,7 @@ Individual video frames suffer transient glare reflections, wind-blown shadows, 
 ## Lesson 7: Why cross-lot accuracy drops (domain shift)
 
 Models trained on camera angles A (`UFPR04`) and B (`UFPR05`) often lose accuracy on an unseen camera C (`PUCPR`):
-- **Scale & pixel density:** `UFPR04` is close enough that vehicles span `70–130 px`; `PUCPR` views `100` bays from higher up (`30–60 px` wide). Zero-shot `detector-yolox-v1` falls from `92.8%` F1 (`UFPR04/05`) to **`45.8%` F1** on `PUCPR` (`68.6%` false vacancy!).
+- **Scale & pixel density:** `UFPR04` is close enough that vehicles span `70–130 px`; `PUCPR` views `100` bays from higher up (`30–60 px` wide). Zero-shot `detector-yolox-v1` falls from `91.8%` F1 (`UFPR04/05`) to **`45.3%` F1** on `PUCPR` (`69.0%` of occupied bays called free). See [evaluation.md](evaluation.md).
 - **Pavement & lighting:** Wet asphalt reflection, tree canopy shadows, and different painted curb markings shift HSV/luminance distributions that classical hand-crafted rules rely on (`UFPR04` false vacancy `14.4%` vs `UFPR05` `8.1%`).
 - **Evaluating honestly:** Freezing whole calendar days per split and holding out `PUCPR` prevents temporal leakage, ensuring your test metrics reflect what happens when you point the model at a brand-new parking lot.
 
