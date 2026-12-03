@@ -1,4 +1,4 @@
-"""Tests for M6 public demo mode: host binding, rate limits, concurrency, TTL cleanup, CPU cap, and sample catalog."""
+"""Tests for public demo mode: host binding, rate limits, concurrency, retention, CPU cap and sample catalog."""
 
 import io
 import os

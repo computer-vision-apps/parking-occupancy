@@ -768,7 +768,7 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(sorted(codes), [200, 409])
             self.assertEqual(self.api("/spaces")["configVersion"], 1)
 
-    def test_loopback_stream_body_and_owned_source(self):
+    def test_local_stream_body_and_owned_source(self):
         body = {"sourceId": "three-bay", "expectedVersion": 0, "spaces": DEFAULT_SPACES}
         with serve(self.port, self.profile):
             for headers, expect in (

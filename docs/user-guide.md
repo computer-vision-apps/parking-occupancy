@@ -1,6 +1,6 @@
 # User Guide
 
-Every interactive feature in Parking Vision is documented below with exact UI labels, expected outputs, source references, and known limits.
+Each feature below lists what it does, when to use it, the exact buttons to press, what the results mean, how it works, and where it fails.
 
 ---
 
@@ -27,6 +27,7 @@ A confirmation status line reads `Loaded uploaded media (W × H, N frames).` and
 Incoming multipart data streams to a temporary file bounded by byte caps (`LocalBoundary`), then headers (`IHDR` / JPEG `SOFn` / PyAV container & codec checks) are verified before decoding full pixel arrays and saving a content hash in [backend/uploads.py](../backend/uploads.py) and [backend/media.py](../backend/media.py).
 
 ### Limits
+- On the public demo, your uploads and everything you do with them are visible only to your browser and are deleted within the time shown in the banner. Clearing your cookies hides them early. If the demo is full you will see "The demo is holding as many uploads as it allows"; try again in a few minutes.
 - Images must be between `64 × 64` and `3840 × 2160` pixels (max 16 MiB).
 - Videos are capped at 64 MiB, 30 seconds, and 300 frames (60 frames in public demo mode), supporting H.264 MP4 and VP8/VP9/AV1 WebM only.
 - Time-lapses allow up to 60 matching-dimension frames locally (16 in demo mode); mismatched image dimensions are rejected.
@@ -93,8 +94,9 @@ When balancing CPU speed, whether you have an empty reference frame, and toleran
 
 ### How to use it
 1. Save a calibration (**Save calibration**).
-2. In **Model** below **Fixed-camera view**, pick **CNN crop classifier (MobileNetV3)**, **Classical crop baseline**, **Vehicle detector (YOLOX-s + overlap)**, or **Reference baseline**.
+2. In **Model** below **Fixed-camera view**, pick an installed model: **CNN crop classifier (MobileNetV3)**, **Classical crop baseline**, **Vehicle detector (YOLOX-s + overlap)**, or **Reference baseline**. The list shows only models that are installed on your computer.
 3. Click **Run estimate**.
+4. To add a model that is missing, open **Models you can add** under the button. It lists the exact commands: the detector is downloaded; the classical and CNN models are trained on the PKLot photos (a 4.9 GB download, run once) and are not published with the project.
 
 ### What you see
 The summary banner updates to **Recent replay**, bay cards show counts per state, and the replay dropdown adds `<Model> · revision <N> · <time>`.
@@ -109,7 +111,8 @@ Every model implements the shared `OccupancyAdapter` interface in [backend/visio
 - **Reference baseline (`reference-v1`):** Compares pixel difference against an empty background frame (usable when a clean empty reference frame exists).
 
 ### Limits
-- **Reference baseline** marks bays `Unknown` (`Empty reference image required`) on uploads or PKLot photos lacking an empty baseline frame.
+- **Reference baseline** needs an empty-lot photo. The three-bay sample has one; your uploads and the PKLot photos do not, so every bay shows `Unknown`. The app warns you and picks an installed trained model for those sources.
+- A trained model whose file does not match its recorded checksum is not loaded; **Models you can add** says so and shows how to replace it.
 - **YOLOX-s** loses accuracy on tiny vehicles in distant high-angle lots after input downscaling.
 
 ---

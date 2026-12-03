@@ -2,7 +2,7 @@
 
 You can run the Parking Vision container in public demo mode (`PARKING_MODE=demo`) without installing PyTorch.
 
-> **Verification status:** Local Docker image build and container smoke test: **not run** (Docker Engine is not installed on the Windows development host used for this repository).
+> **Not tested:** The image build and container run have not been performed on the development machine (Docker is not installed on its Windows host). Every other statement here comes from the code and its tests.
 
 ## Measured resource budget
 
@@ -17,6 +17,8 @@ You can run the Parking Vision container in public demo mode (`PARKING_MODE=demo
 
 - **Explicit network opt-in:** `backend.serve` only binds `0.0.0.0` when `PARKING_MODE=demo` (or `CV04_PROFILE=demo`) is set. Default local startup binds `127.0.0.1` only.
 - **Rate limits and concurrency before decoding:** Each client IP is gated by a sliding-window rate limiter (`PARKING_DEMO_RPM`, default 12 heavy uploads/runs per minute) and a global concurrency semaphore (`PARKING_DEMO_CONCURRENCY`, default 2) before reading or decoding uploaded media. Exceeded requests receive `429 Too Many Requests` with a `Retry-After` header.
+- **Private to each visitor:** Each browser gets a random cookie (`parking_visitor`, HttpOnly, SameSite=Lax, Secure on HTTPS or any non-local host). Uploads, calibrations, runs and corrections belong to that cookie's owner; other visitors get `404`. Behind a TLS proxy, set `PARKING_COOKIE_SECURE=1` if the app cannot see that the request was HTTPS.
+- **Caps that never evict someone else:** A visitor keeps at most `PARKING_DEMO_UPLOADS_PER_VISITOR` uploads (default 3); a further upload replaces that visitor's oldest. The demo holds at most `PARKING_DEMO_MAX_UPLOADS` (default 12) in total; beyond that new uploads get `429 demo_capacity`.
 - **Ephemeral retention (<= 30 minutes):** Uploads, calibrations, and runs write to `tmpfs` and expire after `PARKING_DEMO_TTL_SECONDS` (clamped to `<= 1800` seconds). A background sweep deletes expired files and SQLite rows periodically.
 - **Per-job CPU cap:** Replays abort with HTTP `422` (`job_cpu_limit`) if processing exceeds `PARKING_DEMO_CPU_SECONDS` (default 15s), and uploads in demo mode are capped at 60 video frames or 16 time-lapse images.
 - **Public demo banner & curated samples:** Every page shows a warning banner not to upload private images, while 3 CC BY 4.0 PKLot lot photos (with blurred plate regions) and synthetic clips are available out of the box.
@@ -27,7 +29,7 @@ You can run the Parking Vision container in public demo mode (`PARKING_MODE=demo
 
 Use a small Linux VPS (2 vCPU, 2 GiB RAM or higher) running Docker Engine and Caddy for automatic HTTPS termination.
 
-1. Download or transfer the verified model artifacts into `.parking/models/` on the host (`python -m tools.download_models` or `train_classical` / `train_cnn`). Set `PARKING_STRICT_MODELS=1` once `.parking/models/` contains every artifact in `models/manifest.json`.
+1. Put the model files you want into `.parking/models/` on the host. The detector comes from `python -m tools.download_models`; the classical and CNN models are trained locally (see the README) and are not published, so copy your trained files across. Each file must match its SHA-256 in `models/manifest.json`; the app skips a model that does not match and tells the visitor why. Set `PARKING_STRICT_MODELS=1` to refuse to start instead.
 2. Configure `PARKING_ALLOWED_HOSTS` in `compose.yaml` to match your domain (for example, `parking.example.com`).
 3. Start the read-only container bound to `127.0.0.1:8040`:
 
@@ -71,4 +73,7 @@ You can deploy the multi-stage `Dockerfile` on Hugging Face Spaces using the Doc
 | `PARKING_DEMO_CONCURRENCY` | `2` | Max simultaneous decode/inference requests before returning `429` |
 | `PARKING_DEMO_CPU_SECONDS` | `15` | Per-job CPU cap for replays in demo mode |
 | `PARKING_ALLOWED_HOSTS` | unset | Comma-separated allowed `Host` headers in demo mode |
-| `PARKING_STRICT_MODELS` | `0` | Set to `1` to abort startup if any artifact in `models/manifest.json` fails SHA-256 check |
+| `PARKING_DEMO_MAX_UPLOADS` | `12` | Uploads the demo holds at once (1–64); more are refused with `429 demo_capacity` |
+| `PARKING_DEMO_UPLOADS_PER_VISITOR` | `3` | Uploads one visitor keeps (1–12); the oldest is replaced |
+| `PARKING_COOKIE_SECURE` | unset | Set to `1` to always mark the visitor cookie Secure |
+| `PARKING_STRICT_MODELS` | `0` | Set to `1` to abort startup if any model in `models/manifest.json` is missing or fails its SHA-256 check |

@@ -1,127 +1,229 @@
 # Architecture
 
-Parking Occupancy Vision separates image/video validation, normalized bay geometry, occupancy inference adapters, and SQLite state persistence behind a single FastAPI application paired with a React/TypeScript frontend.
+This document is for engineers who want to understand, run or change the service. For how to use the app, see the
+[user guide](user-guide.md). For measured accuracy, see the [evaluation](evaluation.md).
+
+Contents: [Overview](#overview) · [Components](#components) · [Data flow](#data-flow) · [API](#api-reference) ·
+[Data model](#data-model) · [Design decisions](#design-decisions) · [Security and privacy](#security-and-privacy) ·
+[Testing](#testing) · [Deployment](#deployment) · [Appendices](#appendix-a-feature-traceability)
 
 ## Overview
 
+One FastAPI process serves a React single-page app and a JSON API. Uploaded media is checked before it is decoded,
+bay polygons are stored as normalized coordinates, and a model adapter turns each frame into one state per bay.
+SQLite holds calibrations, runs and corrections. There are no background workers, queues or external services.
+
 ```mermaid
 flowchart TB
-  UI["React Dashboard (web/)"] -->|"HTTPS / JSON + Multipart"| Guard["Request Boundary & Demo Guard (boundary.py, demo_guard.py)"]
-  Guard --> App["FastAPI Router (app.py)"]
-  App -->|"Upload decode"| Uploads["Streaming Upload & Media Checks (uploads.py, media.py)"]
-  App -->|"XML / JSON polygons"| Layouts["Layout Parser (layouts.py)"]
-  App -->|"Inference + Smoothing"| Replay["Replay & Temporal Smoother (analysis.py, vision.py)"]
-  Replay --> Models["Model Registry + SHA-256 Gate (models.py)"]
-  Models --> Adapters["classical-crop-v1 | cnn-mobilenetv3-v1 | detector-yolox-v1 | reference-v1"]
-  App --> Store["SQLite State Store (storage.py, migrations/)"]
-  App --> Bench["Benchmark & Failure Gallery Loader (benchmarks.py, assets/)"]
+  UI["React app (web/)"] -->|JSON, multipart| Edge["Request boundary (boundary.py)"]
+  Edge --> Visitor["Visitor scope (visitors.py)"]
+  Visitor --> App["FastAPI routes (app.py)"]
+  App --> Media["Upload and decode checks (uploads.py, media.py)"]
+  App --> Layouts["Layout import/export (layouts.py)"]
+  App --> Replay["Replay and smoothing (analysis.py, vision.py)"]
+  Replay --> Registry["Model registry (models.py)"]
+  Registry --> Adapters["reference-v1, classical-crop-v1, cnn-mobilenetv3-v1, detector-yolox-v1"]
+  App --> Store["SQLite store (storage.py, migrations/)"]
+  App --> Bench["Evaluation results and failure gallery (benchmarks.py, assets/)"]
 ```
 
-## Components and responsibilities
+## Components
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
-| Request boundary | [backend/boundary.py](../backend/boundary.py) | Host/Origin validation, CSP/cache headers, streaming upload temp file caps, pre-decode rate limits & concurrency semaphore in demo mode |
-| Demo policy | [backend/demo_guard.py](../backend/demo_guard.py) | Demo activation (`PARKING_MODE=demo`), bind-host guard (`0.0.0.0` allowed only in demo), sliding-window limiter, <=30m TTL clamp, upload file cleanup |
-| HTTP service | [backend/app.py](../backend/app.py), [backend/serve.py](../backend/serve.py) | Endpoints, catalog merging, lifespan TTL sweep thread, strict server bind validation |
-| Media decoder | [backend/media.py](../backend/media.py), [backend/uploads.py](../backend/uploads.py) | PNG/JPEG header dimension check, PyAV MP4 (`h264`) and WebM (`vp8/vp9/av1`) validation, bounded decoding |
-| Geometry & interface | [backend/vision.py](../backend/vision.py) | Normalized convex/overlap polygon validation, raster crop masks, `box_polygon_coverage`, `OccupancyAdapter`, `Smoother`, `ReferenceAdapter` |
-| Inference adapters | [backend/classifier.py](../backend/classifier.py), [cnn.py](../backend/cnn.py), [detector.py](../backend/detector.py) | Logistic HSV/edge scorer, batched MobileNetV3-Small ONNX Runtime adapter, YOLOX-s ONNX COCO vehicle detector + polygon overlap |
-| Model registry | [backend/models.py](../backend/models.py) | Reads `models/manifest.json`, verifies SHA-256 digests before loading ONNX or JSON artifacts |
-| Layouts & benchmarks | [backend/layouts.py](../backend/layouts.py), [backend/benchmarks.py](../backend/benchmarks.py) | Safe `defusedxml` PKLot XML parser, JSON layout import/export, real benchmark bundle + safe failure gallery PNG resolver |
-| Persistence & replay | [backend/storage.py](../backend/storage.py), [backend/analysis.py](../backend/analysis.py) | SQLite schema v2 storage, optimistic calibration concurrency, replay scoring, per-job CPU cap, TTL expiration purge |
+| Request boundary | [backend/boundary.py](../backend/boundary.py) | Host, Origin and Fetch Metadata checks; security headers; body size limits while streaming; in demo mode, rate limits and a concurrency gate before any decoding |
+| Visitor scope | [backend/visitors.py](../backend/visitors.py) | Demo only: reads or mints the visitor cookie and sets the request's owner. Outside demo mode the owner is always `local` |
+| Demo policy | [backend/demo_guard.py](../backend/demo_guard.py) | Demo switch, bind-host guard, sliding-window limiter, retention, upload caps, upload folder cleanup |
+| HTTP service | [backend/app.py](../backend/app.py), [serve.py](../backend/serve.py) | Routes, catalog, startup, retention sweep |
+| Media | [backend/media.py](../backend/media.py), [uploads.py](../backend/uploads.py) | Header checks, PyAV decode with frame and byte caps, streaming uploads |
+| Geometry | [backend/vision.py](../backend/vision.py) | Polygon validation, crop masks, polygon coverage, `OccupancyAdapter`, temporal smoother, reference baseline |
+| Adapters | [classifier.py](../backend/classifier.py), [cnn.py](../backend/cnn.py), [detector.py](../backend/detector.py) | The three trained estimators |
+| Model registry | [backend/models.py](../backend/models.py) | Verifies each artifact against `models/manifest.json`, builds adapters from the verified bytes, reports each model's status |
+| Layouts, evaluation | [layouts.py](../backend/layouts.py), [benchmarks.py](../backend/benchmarks.py) | PKLot XML and JSON layouts; evaluation results and gallery images |
+| Persistence | [storage.py](../backend/storage.py), [analysis.py](../backend/analysis.py) | Owner-scoped SQLite access, optimistic calibration versions, replay scoring |
+| Offline tools | [tools/](../tools/) | Dataset preparation, training, evaluation and latency measurement. Not used when serving |
 
 ## Data flow
 
-1. **Calibration:** A client uploads media (`POST /uploads`) or picks a sample source. Normalized bay coordinates (`[0, 1]`) are entered via canvas/XML/JSON (`POST /layouts/import`) and saved (`POST /spaces`) with optimistic `expectedVersion`.
-2. **Replay:** `POST /runs` loads the source media under size/frame/codec bounds, runs the selected SHA-256-verified `OccupancyAdapter` per frame, applies 3-sample temporal smoothing (`SMOOTH_SAMPLES = 3` when `len(frames) >= 3`), checks CPU budget in demo mode, and stores immutable events, metrics, and final counts keyed by `(source_id, source_hash, config_version, model_version)`.
-3. **Inspection:** The frontend renders symbol + pattern + color overlays (`●`, `◇`, `△`), transition timelines, reviewer corrections, model comparisons, and real PKLot test benchmarks (`GET /evaluation/real`).
+1. **Calibrate.** The browser uploads media (`POST /uploads`) or picks a sample. Bay polygons are drawn, imported
+   (`POST /layouts/import`) and saved (`POST /spaces`) with the revision the client last saw.
+2. **Run.** `POST /runs` decodes the source under size, frame and codec limits and runs the chosen adapter on every
+   frame. With three or more frames, a three-reading smoother suppresses flicker. The run, its transitions and its
+   scores are stored under the visitor's ID.
+3. **Inspect.** The app shows the latest counts, a transition timeline, reviewer corrections and the model comparison
+   for that revision. The Evaluation screen reads precomputed results from `assets/`.
 
-## HTTP API reference
+## API reference
 
-All `/api/v1/lots/{lot_id}` routes currently expect `lot_id = "demo"` (other values return HTTP `404`).
+All lot routes use the lot ID `demo`; any other ID returns `404 lot_not_found`. Errors are `{"code": "..."}`.
+Every route that touches uploads, calibrations or runs is scoped to the caller (see
+[Visitor ownership](#decision-5-visitor-ownership-in-the-public-demo)); another visitor's data returns `404`.
 
-| Method & Path | Purpose | Example Request / Response |
-| --- | --- | --- |
-| `GET /health/live` | Liveness check | `-> 200 {"status": "ok"}` |
-| `GET /api/v1/lots/demo/catalog` | Startup metadata, mode, models, and sources | `-> 200 {"lotId": "demo", "mode": "local", "models": [...], "sources": [...]}` |
-| `POST /api/v1/lots/demo/uploads` | Multipart upload of PNG/JPEG, MP4/WebM, or time-lapse | Form field `files` -> `201 {"source": {"id": "upload-a1b2c3d4", "kind": "image", "width": 960, "height": 540, "frames": 1, ...}}` |
-| `POST /api/v1/lots/demo/layouts/import` | Parse PKLot XML or JSON bay layout into normalized polygons | `{"sourceId": "three-bay", "format": "pklot_xml", "content": "<parking>...</parking>"}` -> `200 {"sourceId": "three-bay", "spaces": [...]}` |
-| `GET /api/v1/lots/demo/layouts/export?sourceId=...` | Download current saved bay geometry JSON | `-> 200 {"schemaVersion": 1, "sourceId": "three-bay", "spaces": [...]}` |
-| `GET /api/v1/lots/demo/frame?sourceId=...&frame=0` | Render single source frame as PNG | `-> 200 image/png` |
-| `GET /api/v1/lots/demo/spaces?sourceId=...` | Read saved calibration version and polygons | `-> 200 {"sourceId": "three-bay", "configVersion": 1, "spaces": [...]}` |
-| `POST /api/v1/lots/demo/spaces` | Save disjoint convex polygons (optimistic locking) | `{"sourceId": "three-bay", "expectedVersion": 0, "spaces": [...]}` -> `200` (or `409 calibration_conflict`) |
-| `POST /api/v1/lots/demo/runs` | Run model replay against saved calibration | `{"sourceId": "three-bay", "configVersion": 1, "modelVersion": "cnn-mobilenetv3-v1"}` -> `200 {"runId": "...", "occupied": 25, ...}` |
-| `GET /api/v1/lots/demo/occupancy?sourceId=...` | Latest lot totals and freshness status | `-> 200 {"occupied": 25, "free": 3, "unknown": 0, "stale": false, "reason": "recent_replay", ...}` |
-| `GET /api/v1/lots/demo/runs?sourceId=...` | List recent runs for source | `-> 200 [{"runId": "...", ...}]` |
-| `GET /api/v1/lots/demo/runs/{run_id}` | Run detail, saved geometry, transitions, corrections | `-> 200 {"runId": "...", "calibration": [...], "events": [...], "corrections": [...]}` |
-| `GET /api/v1/lots/demo/runs/{run_id}/evaluation` | Match run predictions against sample truth | `-> 200 {"available": true, "confusion": {...}, "falseVacancy": {...}}` |
-| `POST /api/v1/lots/demo/runs/{run_id}/corrections` | Append human review label | `{"spaceId": "S001", "frame": 0, "label": "OCCUPIED"}` -> `200 {"frame": 0, "spaceId": "S001", ...}` |
-| `GET /api/v1/lots/demo/evaluation/real` | Curated real PKLot evaluation + synthetic summary | `-> 200 {"lotId": "demo", "real": {...}, "synthetic": {...}}` |
-| `GET /media/failures/{filename}` | Serve plate-blurred real failure gallery PNG | `-> 200 image/png` (`404` on invalid pattern) |
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health/live` | Liveness |
+| `GET /api/v1/lots/demo/catalog` | Mode, installed models, model status, and the sources this caller can use |
+| `POST /api/v1/lots/demo/uploads` | Multipart upload (`files`): one photo, one clip, or an ordered set of photos |
+| `POST /api/v1/lots/demo/layouts/import` | Parse a PKLot XML or JSON layout into normalized polygons (nothing is saved) |
+| `GET /api/v1/lots/demo/layouts/export` | Download the saved layout as JSON |
+| `GET /api/v1/lots/demo/frame` | One source frame as PNG |
+| `GET`/`POST /api/v1/lots/demo/spaces` | Read or save the calibration (optimistic `expectedVersion`) |
+| `POST /api/v1/lots/demo/runs` | Run a model on a source with a saved calibration |
+| `GET /api/v1/lots/demo/occupancy` | Latest totals and freshness |
+| `GET /api/v1/lots/demo/runs` | Recent runs for a source |
+| `GET /api/v1/lots/demo/runs/{run_id}` | Run detail: geometry, transitions, corrections |
+| `GET /api/v1/lots/demo/runs/{run_id}/evaluation` | The run scored against sample labels, when a source has them |
+| `POST /api/v1/lots/demo/runs/{run_id}/corrections` | Record a reviewer's label |
+| `GET /api/v1/lots/demo/evaluation/real` | Precomputed PKLot results, synthetic timing and the failure gallery |
+| `GET /media/failures/{filename}` | A failure gallery image |
+
+Catalog: which models are installed and how to get the others.
+
+```http
+GET /api/v1/lots/demo/catalog
+200 {"mode": "local", "models": ["reference-v1"],
+     "modelStatus": [
+       {"modelId": "reference-v1", "state": "available", "method": null, "acquire": [], "detail": null},
+       {"modelId": "detector-yolox-v1", "state": "missing", "method": "download",
+        "acquire": ["python -m tools.download_models"], "detail": "missing_artifact:yolox_s.onnx"}],
+     "sources": [{"id": "three-bay", "kind": "video", "frames": 45, "hasReference": true, "suggestedSpaces": [...]}]}
+```
+
+Save a calibration, then run a model on it.
+
+```http
+POST /api/v1/lots/demo/spaces
+{"sourceId": "three-bay", "expectedVersion": 0, "spaces": [{"spaceId": "A", "polygon": [[0.1,0.1],[0.4,0.1],[0.4,0.8],[0.1,0.8]]}]}
+200 {"sourceId": "three-bay", "configVersion": 1, "spaces": [...]}
+409 {"code": "calibration_conflict"}          # someone saved a newer revision
+
+POST /api/v1/lots/demo/runs
+{"sourceId": "three-bay", "configVersion": 1, "modelVersion": "reference-v1"}
+200 {"runId": "9f2c…", "occupied": 1, "free": 1, "unknown": 1, "total": 3, "performance": {"p50Ms": 0.4, "p95Ms": 0.7}}
+422 {"code": "model_unavailable"}              # known model that is not installed
+```
+
+| Status and code | Meaning |
+| --- | --- |
+| `404 source_not_found`, `run_not_found` | Missing, expired, or belonging to another visitor |
+| `409 calibration_conflict`, `calibration_required` | Stale revision; run before any calibration was saved |
+| `413 media_too_large`, `415`, `422 invalid_*` | Upload or layout failed validation |
+| `422 job_cpu_limit` | Demo replay exceeded its CPU budget |
+| `429 rate_limited`, `processing_busy`, `demo_capacity` | Per-client rate, concurrency, or the demo's total upload cap; `Retry-After` is set |
+| `400 invalid_visitor` | The browser sent two visitor cookies |
 
 ## Data model
 
-SQLite database (`PRAGMA user_version = 2`, [migrations/001.sql](../migrations/001.sql), [migrations/002.sql](../migrations/002.sql)):
+SQLite, `PRAGMA user_version = 3` ([migrations/](../migrations/)). `owner` is `local` outside demo mode and a hash of
+the visitor token in demo mode.
 
-- `sources(source_id PK, camera, kind, width, height, fps, frame_count, media_path, source_hash, attribution, is_upload, created_at, expires_at)`
-- `calibrations(camera, version, spaces, created_at, PRIMARY KEY(camera, version))`
-- `runs(run_id PK, camera, version, source, source_hash, model, started_at, completed_at, as_of, final_spaces, evaluation, performance, frame_count, fps, width, height, UNIQUE(source, source_hash, version, model))`
-- `state_events(run_id FK CASCADE, frame >= 0, space_id, state, confidence, reason)`
-- `corrections(run_id FK CASCADE, frame >= 0, space_id, label, at_utc)`
+| Table | Key | Notes |
+| --- | --- | --- |
+| `sources` | `source_id` | Uploads only; `owner`, media path, content hash, expiry |
+| `calibrations` | `(owner, camera, version)` | Saved polygons per revision, 1–256 |
+| `runs` | `run_id`; unique `(owner, source, source_hash, version, model)` | Final states, evaluation and timing. `run_id` is a hash that includes the owner |
+| `state_events` | `(run_id, frame, space_id)` | State transitions; cascades with the run |
+| `corrections` | `(run_id, frame, space_id, label)` | Reviewer labels; cascades with the run |
+
+Public samples are not rows: they are files in `assets/samples/` listed in a catalog file whose hashes are checked
+on read. Each visitor still gets their own calibrations and runs on a sample.
 
 ## Design decisions
 
-### ADR-1: Normalized bay polygons over raw pixel coordinates
-- **Context:** Uploaded photos, PKLot CCTV scenes (`1280×720`), sample assets (`960×540`), and synthetic clips (`480×280`) all have different resolutions.
-- **Decision:** Store bay corner vertices normalized to `[0, 1]` and scale them to pixel space at decode time ([backend/vision.py](../backend/vision.py)).
-- **Alternatives:** Storing pixel coordinates locked to one width/height, or resizing every input to a fixed size before saving geometry.
-- **Consequences:** Calibrations remain portable across preview downscaling and resolution changes without mutating polygon coordinates.
+### Decision 1: Normalized bay polygons
+**Context:** Uploads, PKLot frames (1280×720), samples (960×540) and synthetic clips (480×280) differ in size.
+**Decision:** Store vertices in `[0, 1]` and scale to pixels when a frame is decoded.
+**Alternatives:** Pixel coordinates tied to one size; resizing every input first.
+**Consequences:** A saved layout survives preview scaling and a change of resolution.
 
-### ADR-2: Adapter interface with ONNX Runtime instead of PyTorch serving
-- **Context:** Serving PyTorch in production adds large dependencies (>2 GiB) and cold-start memory overhead, while deployments only run CPU inference.
-- **Decision:** Keep PyTorch strictly offline in `requirements-train.lock.txt`, export to ONNX, verify against golden crops, verify artifact SHA-256 sums at startup via [models/manifest.json](../models/manifest.json), and execute only with `onnxruntime` ([backend/cnn.py](../backend/cnn.py), [backend/detector.py](../backend/detector.py)).
-- **Alternatives:** Running TorchServe/PyTorch CPU at runtime, or relying on unpinned dynamic weight downloads at startup.
-- **Consequences:** Runtime images contain zero training frameworks, reject tampered/missing weights cleanly in strict mode, and keep RSS memory around ~250–400 MiB.
+### Decision 2: ONNX Runtime serving, one verified file per model
+**Context:** PyTorch is large and unnecessary for CPU inference. The CNN export originally kept 6 MB of weights in a
+separate `.onnx.data` file that the manifest did not cover, so changed weights would still have loaded.
+**Decision:** Training stays offline. Exports embed all weights in one file. The registry reads the file once, checks
+that exact buffer against the pinned SHA-256, and gives the same bytes to ONNX Runtime, which cannot open a sidecar.
+Model settings come only from the manifest.
+**Alternatives:** Hash the sidecar too and keep two files; hash the path and trust the loader to re-read it.
+**Consequences:** No check-then-load gap and no unlisted file can supply weights. A graph that expects external
+data is refused with `unsupported_external_data`.
 
-### ADR-3: In-process PyAV + header pre-checks instead of FFmpeg subprocesses
-- **Context:** Decoding untrusted user video uploads via external CLI subprocesses increases shell/path surface area and risks decoding multi-gigabyte bombs before frame bounds apply.
-- **Decision:** Validate PNG/JPEG byte headers and PyAV container/codec metadata (`h264`, `vp8`, `vp9`, `av1`) before decoding frames under memory/frame caps ([backend/media.py](../backend/media.py)).
-- **Alternatives:** Invoking `ffmpeg`/`ffprobe` binaries per upload or decoding entire clips unconstrained into RAM.
-- **Consequences:** All container limits execute inside Python/libav without external shell spawning.
+### Decision 3: In-process media decoding
+**Context:** Uploaded video is untrusted.
+**Decision:** Check PNG/JPEG headers and container metadata first, then decode with PyAV under frame and memory caps.
+**Alternatives:** Shell out to `ffmpeg`/`ffprobe`.
+**Consequences:** No subprocess or path handling for user input.
 
-### ADR-4: Whole-day cross-lot dataset splits
-- **Context:** Adjacent parking lot CCTV frames taken minutes apart contain nearly identical cars and shadows, making random frame splits inflate evaluation F1 artificially.
-- **Decision:** Group `UFPR04` and `UFPR05` by whole `(lot, date)` calendar days and hold out 100% of `PUCPR` for unseen cross-lot testing ([tools/prepare_pklot.py](../tools/prepare_pklot.py)).
-- **Alternatives:** Random frame splitting or training on all three cameras mixed together.
-- **Consequences:** Reported real metrics reflect true domain generalization (`99.5%` unseen `PUCPR` F1 for MobileNetV3 vs `45.8%` for zero-shot YOLOX-s).
+### Decision 4: Whole-day, held-out-lot evaluation with day-clustered intervals
+**Context:** Frames minutes apart look almost the same, so random splits inflate scores, and thousands of bays from
+a few days are not thousands of independent samples.
+**Decision:** Split by whole `(lot, date)`, hold out the PUCPR lot entirely, score every frozen test image, and
+bootstrap by lot-day. Report the pooled and held-out-lot results side by side, with counts and denominators.
+**Alternatives:** Random frame splits; a sample of images; per-bay intervals.
+**Consequences:** Intervals are wide where few days exist. See [evaluation](evaluation.md).
 
-### ADR-5: Explicit public demo guardrails and <=30-minute TTL
-- **Context:** Exposing a video/image upload endpoint on `0.0.0.0` risks bandwidth abuse, CPU starvation, and privacy exposure from retained photos.
-- **Decision:** Require `PARKING_MODE=demo` (or `CV04_PROFILE=demo`) for non-local host binding, gate requests with pre-decode sliding-window rate limits + bounded concurrency (`429 + Retry-After`), enforce per-job CPU caps, and sweep uploaded data within `<= 30 minutes` ([backend/demo_guard.py](../backend/demo_guard.py)).
-- **Alternatives:** Persistent multi-user accounts or unbounded asynchronous queues.
-- **Consequences:** Demo deployments stay stateless and privacy-safe without complex queue infrastructure.
+### Decision 5: Visitor ownership in the public demo
+**Context:** The demo had one shared lot: any visitor could list, fetch and score another visitor's uploads, and
+calibrations and runs on the public samples were shared.
+**Decision:** Each browser gets an unguessable HttpOnly cookie. The server keeps only its SHA-256 as the owner of
+uploads, calibrations, runs and corrections. Samples stay public and read-only, but calibrations and runs on them are
+per owner. One visitor keeps at most 3 uploads (a new one replaces their oldest). When the demo holds its maximum
+(12), new uploads get `429 demo_capacity` instead of evicting someone else. Two visitor cookies are rejected.
+**Alternatives:** Allow only cleared samples (no uploads); a database per visitor; signed server-side sessions.
+**Consequences:** No sign-in is needed. Clearing cookies orphans a visitor's data until it expires (30 minutes at
+most). Outside demo mode there is one local user and no cookie.
 
-## Model card & dataset register
+### Decision 6: Models that are trained locally are not shipped
+**Context:** The clean checkout holds only the manifest. The classical and CNN weights come from training on PKLot
+(4.9 GB, CC BY 4.0), and YOLOX-s is a public download.
+**Decision:** Keep weights out of Git. The catalog reports each model's state and the exact commands to obtain it,
+and the default sample runs with the built-in reference baseline.
+**Alternatives:** Commit the 6.5 MB CNN; publish it as a release asset.
+**Consequences:** Reproducing the headline results needs the dataset and training. Publishing the weights is an
+owner decision because it is a release.
 
-- **Models evaluated (seed `42`, dataset hash `30b48948...`):**
-  - `cnn-mobilenetv3-v1`: MobileNetV3-Small (`torchvision`, BSD-3-Clause) fine-tuned 5 epochs on `29,395` PKLot crops (`abstain_margin = 0.25`, `max_abs_diff = 4.10e-05` PyTorch vs ORT). Overall `F1 = 0.9966`, unseen `PUCPR` `F1 = 0.9949`, `57.28 ms` median CPU latency (40 bays).
-  - `classical-crop-v1`: Logistic regression on 8 crop HSV/edge/brightness statistics (MIT). Overall `F1 = 0.9300`, false-vacancy `9.6%`, `24.92 ms` median CPU latency.
-  - `detector-yolox-v1`: COCO-pretrained `YOLOX-s` (Apache-2.0, `scoreThreshold = 0.1`, `coverageThreshold = 0.1`). Strong in-domain (`0.9283` F1), weak on tiny high-angle `PUCPR` stalls (`0.4584` F1, `68.6%` false vacancy) due to `640×360` input downscale; retained as a zero-shot detector comparator without AGPL dependencies.
-- **Datasets & attribution:** Full license, citation, and privacy record in [docs/dataset-register.md](dataset-register.md).
+## Security and privacy
 
-## Security, privacy, testing, and deployment
+- **Local mode:** binds to `127.0.0.1` only and rejects non-loopback clients, other Hosts, foreign Origins and
+  cross-site requests. Demo mode may bind `0.0.0.0` only when explicitly enabled.
+- **Uploads:** size is counted while streaming, then dimensions, codec and frame count are checked before decoding.
+  Folders are random; resolved paths must stay under the upload root.
+- **Models:** hash-checked before use, as described in Decision 2.
+- **Headers:** CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'`,
+  `no-store`, `nosniff`, no referrer. The visitor cookie is HttpOnly, SameSite=Lax, and Secure on HTTPS or any
+  non-loopback host.
+- **Privacy:** uploads are deleted after at most 30 minutes in demo mode and are never shown to other visitors. No
+  plate reading or tracking. Published sample and gallery images have plates blurred. Nothing leaves the process.
+- **Rate limits:** demo mode limits requests per client address and total concurrent heavy work before decoding.
+  Behind a proxy, all visitors share the proxy's address unless it is configured to pass the client address through.
 
-- **Security:** Default startup enforces local-only IP (`127.0.0.1`), strict `Host`/`Origin` matching, `Sec-Fetch-Site`, CSP (`default-src 'none'; script-src 'self'; img-src 'self'`), `no-store`, and `defusedxml`. Client paths are never stored or trusted (`uuid4` directories + `is_relative_to` boundary checks).
-- **Privacy:** License-plate recognition, vehicle tracking, and enforcement workflows are explicitly excluded; published sample and failure gallery imagery avoids readable plates and applies Gaussian bumper blur.
-- **Testing & Deployment:** CI workflow in `.github/workflows/ci.yml` uses SHA-pinned actions with `contents: read`. See [docs/deploy.md](deploy.md) for container setup and [docs/evidence/latest-checks.md](evidence/latest-checks.md) for verified test outputs.
+## Testing
 
-## Appendix: Feature traceability
+| Layer | Command | Covers |
+| --- | --- | --- |
+| Python | `python -m pytest --cov=backend --cov-branch --cov-fail-under=90` | Domain rules, API, visitor isolation, schema upgrade, model artifacts, evaluation statistics, type checks per platform |
+| Lint and types | `python -m ruff check backend tools tests exercises`, `python -m mypy backend tools` | Style and types |
+| Config | `npm run test:config` | Browser-test interpreter selection |
+| Browser | `npm run test:browser` | Keyboard workflow, upload, drawing and cancelling, model help, accessibility scan, at desktop width and 320 px |
+
+Dated results are in [evidence/latest-checks.md](evidence/latest-checks.md).
+
+## Deployment
+
+See [deploy.md](deploy.md). The container runs in demo mode on a read-only filesystem with a small `tmpfs` for data.
+The image build has not been run on the development machine.
+
+## Appendix A: Feature traceability
 
 | Feature | Done when | Code | Status | How it was checked | Risk |
 | --- | --- | --- | --- | --- | --- |
-| Bounded media decode & upload | Rejects oversized, invalid codec, or mismatched images before decode | [media.py](../backend/media.py), [uploads.py](../backend/uploads.py), [boundary.py](../backend/boundary.py) | Verified | `tests/test_uploads.py`, `tests/test_parking.py` | Extremely corrupt containers still rely on PyAV bounds |
-| Normalized bay geometry & PKLot XML import | Enforces convexity, zero overlap, min area across resolutions | [vision.py](../backend/vision.py), [layouts.py](../backend/layouts.py) | Verified | `tests/test_layouts.py`, Playwright test 4 | Automated PKLot shrink factor alters borderline edge pixels by ~1% |
-| Multi-model adapters & SHA-256 verification | All 3 real models load only when hashes match `models/manifest.json` | [models.py](../backend/models.py), [cnn.py](../backend/cnn.py), [detector.py](../backend/detector.py), [classifier.py](../backend/classifier.py) | Verified | `tests/test_adapters.py`, `evaluate_real.py` | Detector drops recall on small high-angle targets |
-| Interactive canvas & WCAG 2.2 AA UI | Mouse draw, drag, duplicate, arrow keys, 320px reflow pass | [web/Camera.tsx](../web/Camera.tsx), [Calibration.tsx](../web/Calibration.tsx), [Benchmark.tsx](../web/Benchmark.tsx) | Verified | Playwright tests 1–5 + `axe-core` (0 violations) | Dense 100-bay views require zoom/scroll on tiny touchscreens |
-| Public demo guardrails & container | `PARKING_MODE=demo` gates bind host, 429 rate/concurrency, CPU cap, <=30m TTL | [demo_guard.py](../backend/demo_guard.py), [serve.py](../backend/serve.py), [Dockerfile](../Dockerfile) | Partial (Docker local run unverified) | `tests/test_demo.py`, Playwright test 5 | `docker compose up` not executed (Docker Engine absent on Windows host) |
+| Bounded media decode | Oversized, mismatched or unsupported media is refused before decoding | `media.py`, `uploads.py`, `boundary.py` | Verified | `tests/test_uploads.py`, `tests/test_parking.py` | Corrupt containers rely on PyAV limits |
+| Normalized polygons, PKLot import | Convex, non-overlapping bays at any resolution | `vision.py`, `layouts.py` | Verified | `tests/test_layouts.py`, browser suite | Shrinking PKLot rectangles changes edge pixels slightly |
+| Model integrity | A changed or unlisted weight file is never loaded | `models.py`, `cnn.py`, `detector.py` | Verified | `tests/test_model_artifacts.py` | Settings changes in the manifest are trusted (it is in Git) |
+| Model availability | Default sample completes on a clean clone; missing models list their steps | `models.py`, `app.py`, `web/ModelHelp.tsx` | Verified | `tests/test_model_availability.py`, clean-clone run in the evidence file | Training reproduces different weights than the published numbers |
+| Visitor isolation | Another visitor's uploads, calibrations, runs and corrections are unreachable | `visitors.py`, `storage.py`, `app.py` | Verified | `tests/test_visitors.py` | Visitors behind one proxy address share rate limits |
+| Evaluation | Every table cell has a command, a denominator and an interval | `tools/evaluate_real.py`, `tools/eval_stats.py` | Verified | `tests/test_eval_stats.py`, evaluation run in the evidence file | Few independent days; one held-out lot |
+| Accessible interface | Keyboard use, 320 px reflow, no axe violations | `web/` | Partial | Playwright with axe at 1440 px and 320 px | No screen-reader session was run |
+| Public demo limits | Rate, concurrency, CPU and retention limits hold | `demo_guard.py`, `boundary.py` | Partial | `tests/test_demo.py`, `tests/test_visitors.py` | Container build and hosted run not performed |
+
+## Appendix B: Check records
+
+Dated command output, hardware and revisions are kept in [evidence/latest-checks.md](evidence/latest-checks.md).

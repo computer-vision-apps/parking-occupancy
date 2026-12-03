@@ -60,3 +60,10 @@ def test_held_out_lot_view_is_separate_from_the_pooled_view():
     assert set(result["byLot"]) == {"TRAIN1", "HELD"}
     assert result["overall"]["falseVacancyRate"] < result["crossLot"]["falseVacancyRate"]
     assert result["crossLot"]["days"] == 2
+
+
+def test_latency_summary_reports_percentiles_and_cost_per_bay():
+    from tools.measure_latency import latency_summary
+
+    summary = latency_summary([(10.0, 5), (20.0, 5), (30.0, 10)])
+    assert summary == {"images": 3, "p50Ms": 20.0, "p95Ms": 29.0, "medianBays": 5, "msPerBay": 3.0}

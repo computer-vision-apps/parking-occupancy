@@ -1,1 +1,1 @@
-"""Local CV-04 verification package."""
+"""Tests for the parking occupancy service."""
