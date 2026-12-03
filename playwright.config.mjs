@@ -26,5 +26,11 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 15000,
   },
-  projects: [{ name: "desktop", use: { viewport: { width: 1440, height: 1020 } } }],
+  projects: [
+    { name: "desktop", use: { viewport: { width: 1440, height: 1020 } } },
+    {
+      name: "phone-320", grepInvert: /@desktop/,
+      use: { viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true },
+    },
+  ],
 })

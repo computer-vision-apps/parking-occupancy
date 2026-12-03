@@ -37,6 +37,7 @@ class ModelStatus:
     state: Literal["available", "missing", "refused"]
     detail: str | None = None
     acquire: tuple[str, ...] = field(default_factory=tuple)
+    method: str | None = None
 
 
 def sha256_file(path: Path) -> str:
@@ -142,7 +143,9 @@ class ModelRegistry:
                 license_name=entry.get("license", ""),
                 source_url=entry.get("sourceUrl", ""),
             )
-            acquire = tuple((entry.get("acquire") or {}).get("commands", []))
+            acquisition = entry.get("acquire") or {}
+            acquire = tuple(acquisition.get("commands", []))
+            method = acquisition.get("method")
             try:
                 data = read_verified(artifacts_dir / meta.filename, meta.sha256)
                 adapter = _build_adapter(meta, data, entry.get("config") or {})
@@ -151,7 +154,7 @@ class ModelRegistry:
                     raise
                 missing = str(exc).startswith("missing_artifact")
                 state: Literal["missing", "refused"] = "missing" if missing else "refused"
-                registry._status[meta.model_id] = ModelStatus(meta.model_id, state, str(exc), acquire)
+                registry._status[meta.model_id] = ModelStatus(meta.model_id, state, str(exc), acquire, method)
                 if not missing:
                     print(f"model_refused {meta.model_id}: {exc}", file=sys.stderr)
                 continue

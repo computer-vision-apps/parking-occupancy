@@ -14,7 +14,7 @@ async function tabTo(page, locator) {
   await expect(locator).toBeFocused()
 }
 
-test("keyboard calibration, replay, review, and covered feed", async ({ page, request, baseURL }) => {
+test("keyboard calibration, replay, review, and covered feed @desktop", async ({ page, request, baseURL }) => {
   const errors = []
   const foreign = []
   page.on("pageerror", error => { errors.push(error.message); console.log("Page error:", error.stack) })
@@ -86,7 +86,7 @@ test("keyboard calibration, replay, review, and covered feed", async ({ page, re
   expect(foreign).toEqual([])
 })
 
-test.describe("narrow touch viewport", () => {
+test.describe("narrow touch viewport @desktop", () => {
   test.use({ viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true })
 
   test("320 pixel reflow, conflict recovery, unsaved draft and offline status", async ({ page, request }) => {
@@ -215,4 +215,81 @@ test("public demo banner and attributed PKLot sample inspection remain accessibl
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
   })).violations)
   expect(violations).toEqual([])
+})
+
+async function expectNoAxeViolations(page) {
+  const source = await import("node:fs/promises").then(fs => fs.readFile(axePath, "utf-8"))
+  await page.evaluate(source)
+  const violations = await page.evaluate(async () => (await window.axe.run({
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
+  })).violations.map(({ id, nodes }) => ({ id, targets: nodes.flatMap(node => node.target) })))
+  expect(violations).toEqual([])
+}
+
+const clean = {
+  models: ["reference-v1"],
+  modelStatus: [
+    { modelId: "reference-v1", state: "available", method: null, acquire: [], detail: null },
+    { modelId: "cnn-mobilenetv3-v1", state: "missing", method: "train", detail: "missing_artifact:x",
+      acquire: ["python -m tools.prepare_pklot", "python -m tools.train_cnn"] },
+    { modelId: "detector-yolox-v1", state: "missing", method: "download", detail: "missing_artifact:y",
+      acquire: ["python -m tools.download_models"] },
+  ],
+}
+
+test("uninstalled models list the exact commands and the baseline warns on photos", async ({ page }) => {
+  await page.route("/api/v1/lots/demo/catalog", async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), ...clean } })
+  })
+  await page.goto("/")
+  await page.getByLabel("Source clip").selectOption("pklot-ufpr04-sunny")
+  await expect(page.getByLabel("Model", { exact: true })).toHaveValue("reference-v1")
+  await expect(page.getByRole("note")).toContainText("every bay will show as unknown")
+  const help = page.getByText("Models you can add (2 not installed)")
+  await help.click()
+  await expect(page.getByText("python -m tools.train_cnn")).toBeVisible()
+  await expect(page.getByText("python -m tools.download_models")).toBeVisible()
+  await page.getByLabel("Source clip").selectOption("three-bay")
+  await expect(page.getByRole("note")).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    await page.evaluate(() => window.innerWidth))
+  await expectNoAxeViolations(page)
+})
+
+test("cancelling a half-drawn bay leaves the saved layout untouched and recovers", async ({ page }) => {
+  await page.goto("/")
+  const pngBuffer = await page.evaluate(async () => {
+    const c = document.createElement("canvas")
+    c.width = 160; c.height = 120
+    c.getContext("2d").fillRect(0, 0, 160, 120)
+    const blob = await new Promise(resolve => c.toBlob(resolve, "image/png"))
+    return Array.from(new Uint8Array(await blob.arrayBuffer()))
+  })
+  await page.getByLabel("Choose media files").setInputFiles({
+    name: "lot.png", mimeType: "image/png", buffer: Buffer.from(pngBuffer),
+  })
+  await page.getByRole("button", { name: "Upload & inspect" }).click()
+  await expect(page.getByText("Loaded uploaded media (160 × 120, 1 frames)")).toBeVisible()
+  await page.getByRole("button", { name: "Draw bay" }).click()
+  const canvas = page.locator("canvas.interactive")
+  await canvas.scrollIntoViewIfNeeded()
+  const box = await canvas.boundingBox()
+  await canvas.click({ position: { x: box.width * 0.2, y: box.height * 0.2 } })
+  await canvas.click({ position: { x: box.width * 0.5, y: box.height * 0.2 } })
+  await page.getByRole("button", { name: "Cancel drawing" }).click()
+  await expect(page.getByLabel("Bay ID")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Save calibration" })).toBeDisabled()
+  // Recover: the same gesture now completes a bay.
+  await page.getByRole("button", { name: "Draw bay" }).click()
+  for (const [x, y] of [[0.1, 0.2], [0.4, 0.2], [0.4, 0.8], [0.1, 0.8]]) {
+    await canvas.click({ position: { x: box.width * x, y: box.height * y } })
+  }
+  await canvas.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByLabel("Bay ID")).toHaveValue("A")
+  await page.getByRole("button", { name: "Save calibration" }).click()
+  await expect(page.getByText("Calibration saved as revision 1.")).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    await page.evaluate(() => window.innerWidth))
 })

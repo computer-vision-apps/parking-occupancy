@@ -7,7 +7,14 @@
       "filename": "classical-crop-v1.json",
       "sha256": "7516eccab43483e0bf51d0b3aa6ffd852e0a93cfd16ef24dcc217d134d41e9ba",
       "license": "MIT",
-      "sourceUrl": "local-training"
+      "sourceUrl": "local-training",
+      "acquire": {
+        "method": "train",
+        "commands": [
+          "python -m tools.prepare_pklot",
+          "python -m tools.train_classical"
+        ]
+      }
     },
     {
       "modelId": "cnn-mobilenetv3-v1",
@@ -19,6 +26,13 @@
       "config": {
         "abstainMargin": 0.25,
         "inputSize": 128
+      },
+      "acquire": {
+        "method": "train",
+        "commands": [
+          "python -m tools.prepare_pklot",
+          "python -m tools.train_cnn"
+        ]
       }
     },
     {
@@ -31,6 +45,12 @@
       "config": {
         "scoreThreshold": 0.1,
         "coverageThreshold": 0.1
+      },
+      "acquire": {
+        "method": "download",
+        "commands": [
+          "python -m tools.download_models"
+        ]
       }
     }
   ]

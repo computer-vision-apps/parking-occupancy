@@ -45,7 +45,7 @@ from backend.media import (
     read_bounded_bytes,
     sha256_file,
 )
-from backend.models import ModelRegistry
+from backend.models import ModelRegistry, ModelStatus
 from backend.storage import ROOT, ParkingError, SourceSpec, Store, utc_now
 from backend.uploads import ingest_uploaded_files
 from backend.vision import Space, State
@@ -324,6 +324,17 @@ def _source_summary(item: SourceSpec) -> dict:
         "attribution": item.attribution,
         "isUpload": item.is_upload,
         "suggestedSpaces": list(item.suggested_spaces),
+        "hasReference": item.reference_path is not None,
+    }
+
+
+def _status_summary(item: ModelStatus) -> dict:
+    return {
+        "modelId": item.model_id,
+        "state": item.state,
+        "method": item.method,
+        "acquire": list(item.acquire),
+        "detail": item.detail,
     }
 
 
@@ -395,6 +406,7 @@ def catalog(lot_id: str, request: Request):
         "frames": first.frame_count if first else 1,
         "fps": first.fps if first else 1.0,
         "models": registry(request).model_ids(),
+        "modelStatus": [_status_summary(item) for item in registry(request).statuses()],
         "sources": [_source_summary(item) for item in sources],
     }
 
@@ -494,7 +506,10 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
     spec = get_source(request, lot_id, body.sourceId)
     adapter = registry(request).get(body.modelVersion)
     if adapter is None:
-        raise ParkingError("invalid_request", 422)
+        known = registry(request).status(body.modelVersion).state != "available" and any(
+            item.model_id == body.modelVersion for item in registry(request).statuses()
+        )
+        raise ParkingError("model_unavailable" if known else "invalid_request", 422)
     repository = store(request)
     with admission(request):
         visitor = owner(request)

@@ -3,6 +3,7 @@ import type { FormEvent } from "react"
 import { Camera, symbols } from "./Camera"
 import { CalibrationEditor, clampCoord, draftFrom, nextBayId, nudgePolygon, parseDraft, type DraftBay } from "./Calibration"
 import { Comparison, Review, StateMark } from "./Review"
+import { ModelHelp, usableModel } from "./ModelHelp"
 import { errorKey, request, sourceQuery, states, type Calibration, type Catalog, type Evaluation,
   type Model, type Occupancy, type Run, type RunDetail, type Source, type State } from "./api"
 import { formattedTime, percent, t, type Key } from "./content"
@@ -45,7 +46,7 @@ export function Workspace({ source, catalog, drafts }: {
   const [reviewBay, setReviewBay] = useState("")
   const [view, setView] = useState<"calibration" | "replay">("calibration")
   const [frame, setFrame] = useState(Math.max(0, source.frames - 1))
-  const [model, setModel] = useState<Model>(catalog.models[0] ?? "reference-v1")
+  const [model, setModel] = useState<Model>(usableModel(catalog.models, source))
   const [busy, setBusy] = useState<"save" | "run" | "review" | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [latest, setLatest] = useState<Calibration | null>(null)
@@ -284,6 +285,7 @@ export function Workspace({ source, catalog, drafts }: {
             {t(busy === "run" ? "working" : "run")}</button>
         </div>
         {(dirty || !savedConfig.configVersion) && <p className="muted">{t("saveFirst")}</p>}
+        <ModelHelp catalog={catalog} source={source} model={model} />
       </section>
       <section className="panel calibration-panel" id="calibration" aria-labelledby="calibration-title">
         <div className="panel-heading"><h2 id="calibration-title">{t("calibration")}</h2>
