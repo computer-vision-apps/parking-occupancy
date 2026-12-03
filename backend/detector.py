@@ -1,6 +1,5 @@
 """YOLOX-s ONNX vehicle detector plus polygon coverage occupancy adapter (Apache-2.0 weights)."""
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,6 +84,7 @@ class DetectorYoloxAdapter:
         self,
         onnx_path: Path,
         *,
+        model_bytes: bytes | None = None,
         model_id: str = DETECTOR_MODEL_ID,
         score_threshold: float = 0.25,
         nms_threshold: float = 0.45,
@@ -96,16 +96,14 @@ class DetectorYoloxAdapter:
         self.nms_threshold = nms_threshold
         self.coverage_threshold = coverage_threshold
         self.input_size = input_size
-        meta_path = onnx_path.with_suffix(".json")
-        if meta_path.is_file():
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            self.score_threshold = float(meta.get("scoreThreshold", score_threshold))
-            self.nms_threshold = float(meta.get("nmsThreshold", nms_threshold))
-            self.coverage_threshold = float(meta.get("coverageThreshold", coverage_threshold))
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 2
         opts.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(str(onnx_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.session = ort.InferenceSession(
+            model_bytes if model_bytes is not None else str(onnx_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
         self.input_name = self.session.get_inputs()[0].name
         self._crop_cache: dict[tuple[int, int, str], Crop] = {}
 

@@ -15,6 +15,7 @@ from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
 
 from backend.cnn import CNN_MODEL_ID, IMAGENET_MEAN, IMAGENET_STD
 from tools.download_models import sha256_file, update_manifest
+from tools.embed_onnx import embed
 
 ROOT = Path(__file__).resolve().parents[1]
 CROPS_DIR = ROOT / ".parking" / "datasets" / "crops"
@@ -187,6 +188,11 @@ def train_and_export(
     max_abs_diff = max(max_abs_diff, float(np.max(np.abs(pt_one - ort_one))))
     if max_abs_diff >= 1e-4:
         raise RuntimeError(f"ONNX export parity check failed: max_abs_diff={max_abs_diff}")
+    # One file, one SHA-256: fold any external tensor file into the model so the manifest covers every weight.
+    embedded = out_onnx.with_name(out_onnx.stem + ".embedded.onnx")
+    embed(out_onnx, embedded)
+    embedded.replace(out_onnx)
+    out_onnx.with_name(out_onnx.name + ".data").unlink(missing_ok=True)
 
     meta = {
         "schemaVersion": 1,
@@ -217,6 +223,7 @@ def train_and_export(
             "sha256": meta["onnxSha256"],
             "license": "BSD-3-Clause",
             "sourceUrl": "local-training-mobilenet_v3_small",
+            "config": {"abstainMargin": abstain_margin, "inputSize": meta["inputSize"]},
         }
     )
     print(

@@ -98,6 +98,7 @@ def tune_detector(
             "sha256": meta["onnxSha256"],
             "license": "Apache-2.0",
             "sourceUrl": meta["sourceUrl"],
+            "config": {"scoreThreshold": meta["scoreThreshold"], "coverageThreshold": meta["coverageThreshold"]},
         }
     )
     print(f"Tuned {DETECTOR_MODEL_ID}: score={best_cfg[0]}, cov={best_cfg[1]}, metrics={best_metrics}")

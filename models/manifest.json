@@ -13,11 +13,12 @@
       "modelId": "cnn-mobilenetv3-v1",
       "kind": "cnn",
       "filename": "cnn-mobilenetv3-v1.onnx",
-      "sha256": "e35f336d61c7fca88e4be801a83c3cbbdc29289f01eb415aa16958952d79cf96",
+      "sha256": "e210919520bd70ce656e0a812e41f36b44fee6bfa4d272a8e3aca124608601e1",
       "license": "BSD-3-Clause",
       "sourceUrl": "local-training-mobilenet_v3_small",
       "config": {
-        "abstainMargin": 0.25
+        "abstainMargin": 0.25,
+        "inputSize": 128
       }
     },
     {

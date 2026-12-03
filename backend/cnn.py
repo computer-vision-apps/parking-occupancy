@@ -1,6 +1,5 @@
 """ONNX Runtime CNN crop classifier adapter (no PyTorch dependency at serving time)."""
 
-import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -39,22 +38,23 @@ class CnnCropAdapter:
         self,
         onnx_path: Path,
         *,
+        model_bytes: bytes | None = None,
         model_id: str = CNN_MODEL_ID,
         input_size: int = 128,
         abstain_margin: float = 0.08,
     ):
+        """Load the classifier. Pass `model_bytes` that were already hash-verified to load exactly those bytes."""
         self.model_id = model_id
         self.input_size = input_size
         self.abstain_margin = abstain_margin
-        meta_path = onnx_path.with_suffix(".json")
-        if meta_path.is_file():
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            self.input_size = int(meta.get("inputSize", input_size))
-            self.abstain_margin = float(meta.get("abstainMargin", abstain_margin))
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = 2
         opts.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(str(onnx_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.session = ort.InferenceSession(
+            model_bytes if model_bytes is not None else str(onnx_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
         self.input_name = self.session.get_inputs()[0].name
         self._crop_cache: dict[tuple[int, int, str], Crop] = {}
 
