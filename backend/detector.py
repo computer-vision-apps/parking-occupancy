@@ -151,8 +151,27 @@ class DetectorYoloxAdapter:
         self, frame: np.ndarray, spaces: Sequence[Space], *, reference: np.ndarray | None = None
     ) -> dict[str, Observation]:
         del reference
+        return self.observe_detections(frame, spaces, self.detect_vehicles(frame))
+
+    def observe_detections(
+        self,
+        frame: np.ndarray,
+        spaces: Sequence[Space],
+        detections: Sequence[Detection],
+        *,
+        min_score: float | None = None,
+        coverage_threshold: float | None = None,
+    ) -> dict[str, Observation]:
+        """Judge each bay from detections already computed for `frame`.
+
+        `min_score` and `coverage_threshold` override this adapter's settings, which lets an evaluation score
+        several threshold pairs from one detection pass. Filtering by score before overlap is exact because
+        non-maximum suppression never lets a lower-scored box remove a higher-scored one.
+        """
+        cutoff = self.coverage_threshold if coverage_threshold is None else coverage_threshold
+        if min_score is not None:
+            detections = [d for d in detections if d.score >= min_score]
         height, width = int(frame.shape[0]), int(frame.shape[1])
-        detections = self.detect_vehicles(frame)
         observations: dict[str, Observation] = {}
         for space in spaces:
             crop = self._crop(space, width, height)
@@ -167,7 +186,7 @@ class DetectorYoloxAdapter:
                 if cov > best_cov:
                     best_cov = cov
                     best_score = det.score
-            if best_cov >= self.coverage_threshold:
+            if best_cov >= cutoff:
                 conf = round(min(1.0, max(best_cov, best_score)), 3)
                 observations[space.spaceId] = Observation("OCCUPIED", conf, "vehicle_overlap")
             else:

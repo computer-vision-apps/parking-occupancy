@@ -1,8 +1,15 @@
-"""Evaluate classical, CNN ONNX, and YOLOX-s ONNX models on frozen PKLot test splits."""
+"""Score the occupancy models on the frozen PKLot test splits.
+
+Writes per-image records (assets/evaluation-real-records.json.gz) and the summaries the Evaluation screen reads
+(assets/evaluation-real.json). `--from-records` rebuilds the summaries from the saved records without PKLot.
+"""
 
 import argparse
+import gzip
 import json
 import platform
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -10,30 +17,38 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from backend.detector import DetectorYoloxAdapter
 from backend.layouts import parse_pklot_xml
 from backend.models import ModelRegistry
 from backend.vision import STATES, OccupancyAdapter
+from tools.eval_stats import views
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS_DIR = ROOT / ".parking" / "datasets"
 MODELS_DIR = ROOT / ".parking" / "models"
 MANIFEST_PATH = ROOT / "models" / "manifest.json"
 OUT_PATH = ROOT / "assets" / "evaluation-real.json"
+RECORDS_PATH = ROOT / "assets" / "evaluation-real-records.json.gz"
+TRAIN_LOTS = ("UFPR04", "UFPR05")
+UNTUNED_ID = "detector-yolox-v1-untuned"
+UNTUNED_SCORE = UNTUNED_COVERAGE = 0.25
+LABELS = {
+    "truth": "PKLot per-bay occupied/free labels written by the dataset's authors, not by this project.",
+    "bayShapes": "PKLot polygons from the dataset's own XML files, converted to normalized coordinates by program.",
+    "programDerived": "Synthetic regression clips are labelled by the generator that draws them.",
+    "absent": "Uploaded photos have no labels; the app shows estimates only and never scores them.",
+}
 
 
-def select_eval_images(
-    items: list[dict],
-    *,
-    per_bucket: int = 25,
-) -> list[dict]:
-    """Deterministically sample evenly across (lot, weather) from a frozen test split."""
+def select_eval_images(items: list[dict], *, per_bucket: int | None = 25) -> list[dict]:
+    """Deterministically sample evenly across (lot, weather); `per_bucket=None` keeps every image."""
     buckets: dict[tuple[str, str], list[dict]] = {}
     for item in items:
         buckets.setdefault((item["lot"], item["weather"]), []).append(item)
     chosen: list[dict] = []
     for _, group in sorted(buckets.items()):
         ordered = sorted(group, key=lambda x: x["image"])
-        if len(ordered) <= per_bucket:
+        if per_bucket is None or len(ordered) <= per_bucket:
             chosen.extend(ordered)
         else:
             indices = np.linspace(0, len(ordered) - 1, per_bucket, dtype=int)
@@ -41,192 +56,190 @@ def select_eval_images(
     return chosen
 
 
-def summarize_records(records: list[dict]) -> dict:
-    matrix = {actual: {pred: 0 for pred in STATES} for actual in STATES}
-    latencies: list[float] = []
-    bay_counts: list[int] = []
-    for item in records:
-        latencies.append(item["ms"])
-        bay_counts.append(item["bays"])
-        for a, p in zip(item["truth"], item["pred"]):
-            matrix[a][p] += 1
-    tp = matrix["OCCUPIED"]["OCCUPIED"]
-    fp = matrix["FREE"]["OCCUPIED"] + matrix["UNKNOWN"]["OCCUPIED"]
-    fn_free = matrix["OCCUPIED"]["FREE"]
-    true_occ = sum(matrix["OCCUPIED"].values())
-    total = sum(sum(row.values()) for row in matrix.values())
-    unk_count = sum(row["UNKNOWN"] for row in matrix.values())
-    prec = tp / max(1, tp + fp)
-    recall = tp / max(1, true_occ)
-    f1 = 2 * prec * recall / max(1e-9, prec + recall) if tp > 0 else 0.0
+def confusion(truth: list[str], predicted: list[str]) -> list[list[int]]:
+    matrix = [[0] * len(STATES) for _ in STATES]
+    for actual, guess in zip(truth, predicted):
+        matrix[STATES.index(actual)][STATES.index(guess)] += 1
+    return matrix
+
+
+def _record(entry: dict, truth: list[str], predicted: list[str], ms: float) -> dict:
     return {
-        "images": len(records),
-        "baysTotal": total,
-        "medianBaysPerImage": int(np.median(bay_counts)) if bay_counts else 0,
-        "precision": round(prec, 4),
-        "recall": round(recall, 4),
-        "f1": round(f1, 4),
-        "falseVacancyRate": round(fn_free / max(1, true_occ), 4),
-        "falseVacancyCount": fn_free,
-        "trueOccupiedCount": true_occ,
-        "unknownRate": round(unk_count / max(1, total), 4),
-        "unknownCount": unk_count,
-        "confusion": matrix,
-        "p50Ms": round(float(np.percentile(latencies, 50)), 2) if latencies else 0.0,
-        "p95Ms": round(float(np.percentile(latencies, 95)), 2) if latencies else 0.0,
+        "lot": entry["lot"], "weather": entry["weather"], "date": entry["date"], "image": entry["image"],
+        "bays": len(truth), "ms": round(ms, 2), "confusion": confusion(truth, predicted),
     }
 
 
-def run_split_eval(
-    adapter: OccupancyAdapter,
-    lot_root: Path,
-    items: list[dict],
-) -> tuple[list[dict], list[dict]]:
-    records: list[dict] = []
-    disagreements: list[dict] = []
-    for entry in items:
-        img_path = lot_root / entry["image"]
-        xml_path = lot_root / entry["xml"]
-        img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
-        if img is None:
+def _timed(call):
+    start = perf_counter()
+    result = call()
+    return result, (perf_counter() - start) * 1000.0
+
+
+def collect(items: list[dict], lot_root: Path, adapters: dict[str, OccupancyAdapter]) -> dict[str, list[dict]]:
+    """Read each image once and score it with every adapter; the tuned and untuned detector share one pass."""
+    records: dict[str, list[dict]] = {name: [] for name in adapters}
+    detector = adapters.get("detector-yolox-v1")
+    if isinstance(detector, DetectorYoloxAdapter):
+        records[UNTUNED_ID] = []
+    for number, entry in enumerate(items, 1):
+        image = cv2.imread(str(lot_root / entry["image"]), cv2.IMREAD_COLOR)
+        if image is None:
             continue
-        h, w = int(img.shape[0]), int(img.shape[1])
-        try:
-            spaces, labels = parse_pklot_xml(xml_path.read_bytes(), w, h, require_labels=True)
-        except ValueError:
-            continue
-        valid_pairs = [(s, lbl) for s, lbl in zip(spaces, labels) if lbl in ("FREE", "OCCUPIED")]
-        if not valid_pairs:
-            continue
-        valid_spaces = [s for s, _ in valid_pairs]
-        truth_labels = [lbl for _, lbl in valid_pairs if lbl is not None]
-        t0 = perf_counter()
-        obs = adapter.observe_frame(img, valid_spaces)
-        ms = (perf_counter() - t0) * 1000.0
-        preds = [obs[s.spaceId].state for s in valid_spaces]
-        records.append(
-            {
-                "lot": entry["lot"],
-                "weather": entry["weather"],
-                "date": entry["date"],
-                "image": entry["image"],
-                "bays": len(valid_spaces),
-                "ms": ms,
-                "truth": truth_labels,
-                "pred": preds,
-            }
+        spaces, labels = parse_pklot_xml(
+            (lot_root / entry["xml"]).read_bytes(), image.shape[1], image.shape[0], require_labels=True
         )
-        for s, t_lbl in valid_pairs:
-            r = obs[s.spaceId]
-            if r.state != t_lbl:
-                disagreements.append(
-                    {
-                        "modelId": adapter.model_id,
-                        "lot": entry["lot"],
-                        "weather": entry["weather"],
-                        "image": entry["image"],
-                        "xml": entry["xml"],
-                        "spaceId": s.spaceId,
-                        "polygon": s.polygon,
-                        "expected": t_lbl,
-                        "predicted": r.state,
-                        "confidence": r.confidence,
-                        "reason": r.reason,
-                    }
+        pairs = [(s, lbl) for s, lbl in zip(spaces, labels) if lbl in ("FREE", "OCCUPIED")]
+        if not pairs:
+            continue
+        valid = [s for s, _ in pairs]
+        truth = [str(lbl) for _, lbl in pairs]
+        for name, adapter in adapters.items():
+            if adapter is detector and isinstance(detector, DetectorYoloxAdapter):
+                found, ms = _timed(lambda: detector.detect_vehicles(image))
+                tuned, extra = _timed(lambda: detector.observe_detections(image, valid, found))
+                untuned = detector.observe_detections(
+                    image, valid, found, min_score=UNTUNED_SCORE, coverage_threshold=UNTUNED_COVERAGE
                 )
-    return records, disagreements
+                records[name].append(_record(entry, truth, [tuned[s.spaceId].state for s in valid], ms + extra))
+                records[UNTUNED_ID].append(_record(entry, truth, [untuned[s.spaceId].state for s in valid], ms + extra))
+                continue
+            seen, ms = _timed(lambda: adapter.observe_frame(image, valid))
+            records[name].append(_record(entry, truth, [seen[s.spaceId].state for s in valid], ms))
+        if number % 250 == 0:
+            print(f"{number}/{len(items)} images", file=sys.stderr, flush=True)
+    return records
 
 
-def evaluate_all(
-    splits_path: Path,
-    models_dir: Path,
-    out_path: Path,
-    *,
-    per_bucket: int = 25,
+def save_records(records: dict[str, list[dict]], path: Path) -> None:
+    keys = ("lot", "weather", "date", "image", "bays", "ms")
+    packed = {
+        name: [[r[k] for k in keys] + [n for row in r["confusion"] for n in row] for r in rows]
+        for name, rows in records.items()
+    }
+    payload = {"schemaVersion": 1, "stateOrder": list(STATES), "fields": list(keys) + ["confusion(row-major)"],
+               "models": packed}
+    with gzip.open(path, "wt", encoding="utf-8", compresslevel=9) as handle:
+        json.dump(payload, handle, separators=(",", ":"))
+
+
+def load_records(path: Path) -> dict[str, list[dict]]:
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        payload = json.load(handle)
+    out: dict[str, list[dict]] = {}
+    for name, rows in payload["models"].items():
+        out[name] = [
+            {"lot": r[0], "weather": r[1], "date": r[2], "image": r[3], "bays": r[4], "ms": r[5],
+             "confusion": [r[6:9], r[9:12], r[12:15]]}
+            for r in rows
+        ]
+    return out
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False).stdout.strip()
+
+
+def _revision() -> str:
+    dirty = bool(_git("status", "--porcelain", "--untracked-files=no"))
+    return _git("rev-parse", "HEAD") + ("+uncommitted" if dirty else "")
+
+
+def _model_info() -> dict[str, dict]:
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8")) if MANIFEST_PATH.is_file() else {}
+    info = {m["modelId"]: {"sha256": m["sha256"], "config": m.get("config", {})} for m in manifest.get("models", [])}
+    info[UNTUNED_ID] = {"sha256": info.get("detector-yolox-v1", {}).get("sha256", ""),
+                        "config": {"scoreThreshold": UNTUNED_SCORE, "coverageThreshold": UNTUNED_COVERAGE}}
+    return info
+
+
+def _split_facts(records: list[dict]) -> dict:
+    lots: dict[str, dict] = {}
+    for r in records:
+        lot = lots.setdefault(r["lot"], {"images": 0, "bays": 0, "days": set(), "weather": {}})
+        lot["images"] += 1
+        lot["bays"] += r["bays"]
+        lot["days"].add(r["date"])
+        w = lot["weather"].setdefault(r["weather"], {"images": 0, "days": set()})
+        w["images"] += 1
+        w["days"].add(r["date"])
+    return {
+        name: {"images": v["images"], "bays": v["bays"], "days": len(v["days"]),
+               "weather": {k: {"images": w["images"], "days": len(w["days"])} for k, w in sorted(v["weather"].items())}}
+        for name, v in sorted(lots.items())
+    }
+
+
+def build_report(
+    records: dict[str, list[dict]], *, sample_images: set[str], command: str, hardware: str, resamples: int,
 ) -> dict:
-    cv2.setNumThreads(1)
-    manifest = json.loads(splits_path.read_text(encoding="utf-8"))
-    lot_root = Path(manifest["lotRoot"])
-    in_domain = select_eval_images(manifest["splits"]["test_in_domain"], per_bucket=per_bucket)
-    cross_lot = select_eval_images(manifest["splits"]["test_cross_lot"], per_bucket=per_bucket)
-
-    reg = ModelRegistry.from_manifest(MANIFEST_PATH, models_dir, strict=False)
-    model_manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8")) if MANIFEST_PATH.is_file() else {}
-    sha_by_model = {m["modelId"]: m["sha256"] for m in model_manifest.get("models", [])}
-
-    eval_models = [m for m in reg.model_ids() if m != "reference-v1"]
-    results: dict[str, dict] = {}
-    all_disagreements: dict[str, list[dict]] = {}
-
-    for model_id in eval_models:
-        adapter = reg.get(model_id)
-        if adapter is None:
-            continue
-        # Warmup one image so cold ONNX session init does not skew p50/p95.
-        if in_domain:
-            first = cv2.imread(str(lot_root / in_domain[0]["image"]), cv2.IMREAD_COLOR)
-            if first is not None:
-                sp, _ = parse_pklot_xml(
-                    (lot_root / in_domain[0]["xml"]).read_bytes(), first.shape[1], first.shape[0]
-                )
-                adapter.observe_frame(first, sp[:5])
-
-        in_recs, in_dis = run_split_eval(adapter, lot_root, in_domain)
-        cross_recs, cross_dis = run_split_eval(adapter, lot_root, cross_lot)
-        combined = in_recs + cross_recs
-        by_weather = {
-            w: summarize_records([r for r in combined if r["weather"] == w])
-            for w in ("Sunny", "Cloudy", "Rainy")
-        }
-        by_lot = {
-            lot: summarize_records([r for r in combined if r["lot"] == lot])
-            for lot in ("UFPR04", "UFPR05", "PUCPR")
-        }
-        results[model_id] = {
-            "sha256": sha_by_model.get(model_id, ""),
-            "overall": summarize_records(combined),
-            "inDomain": summarize_records(in_recs),
-            "crossLot": summarize_records(cross_recs),
-            "byWeather": by_weather,
-            "byLot": by_lot,
-        }
-        all_disagreements[model_id] = in_dis + cross_dis
-        print(
-            f"{model_id}: overall F1={results[model_id]['overall']['f1']:.4f} "
-            f"FV={results[model_id]['overall']['falseVacancyRate']:.4f} | "
-            f"inDomain F1={results[model_id]['inDomain']['f1']:.4f} | "
-            f"crossLot F1={results[model_id]['crossLot']['f1']:.4f} "
-            f"p50={results[model_id]['overall']['p50Ms']}ms p95={results[model_id]['overall']['p95Ms']}ms"
-        )
-
-    payload = {
-        "schemaVersion": 1,
+    info = _model_info()
+    models: dict[str, dict] = {}
+    for name, rows in records.items():
+        report = views(rows, train_lots=TRAIN_LOTS, resamples=resamples)
+        sample = [r for r in rows if r["image"] in sample_images]
+        models[name] = {**info.get(name, {"sha256": "", "config": {}}), **report,
+                        "originalSample": views(sample, train_lots=TRAIN_LOTS, resamples=resamples)["overall"]
+                        if sample else None}
+    facts = _split_facts(next(iter(records.values())))
+    held_out = [lot for lot in facts if lot not in TRAIN_LOTS]
+    previous = json.loads(OUT_PATH.read_text(encoding="utf-8")) if OUT_PATH.is_file() else {}
+    return {
+        "schemaVersion": 2,
         "generatedAtUtc": datetime.now(UTC).isoformat(timespec="seconds"),
         "dataset": "PKLot (CC BY 4.0)",
-        "hardware": platform.processor() or platform.machine(),
+        "hardware": hardware,
         "python": platform.python_version(),
+        "revision": _revision(),
+        "command": command,
+        "labels": LABELS,
         "splits": {
-            "trainLots": ["UFPR04", "UFPR05"],
-            "crossLotHoldout": "PUCPR",
-            "inDomainImagesEvaluated": len(in_domain),
-            "crossLotImagesEvaluated": len(cross_lot),
+            "trainLots": list(TRAIN_LOTS),
+            "crossLotHoldout": ", ".join(held_out),
+            "scope": "every image in the frozen test_in_domain and test_cross_lot splits",
+            "lots": facts,
+            "inDomainImagesEvaluated": sum(facts[lot]["images"] for lot in facts if lot in TRAIN_LOTS),
+            "crossLotImagesEvaluated": sum(facts[lot]["images"] for lot in held_out),
         },
-        "models": results,
+        "models": models,
+        "failureGallery": previous.get("failureGallery", []),
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    (DATASETS_DIR / "disagreements.json").write_text(
-        json.dumps(all_disagreements, indent=2) + "\n", encoding="utf-8"
-    )
-    print(f"Wrote {out_path}")
-    return payload
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--splits", type=Path, default=DATASETS_DIR / "pklot_splits.json")
     parser.add_argument("--models-dir", type=Path, default=MODELS_DIR)
     parser.add_argument("--out", type=Path, default=OUT_PATH)
-    parser.add_argument("--per-bucket", type=int, default=25)
-    args = parser.parse_args()
-    evaluate_all(args.splits, args.models_dir, args.out, per_bucket=args.per_bucket)
+    parser.add_argument("--records", type=Path, default=RECORDS_PATH)
+    parser.add_argument("--from-records", action="store_true", help="rebuild summaries from saved records")
+    parser.add_argument("--per-bucket", type=int, default=None, help="sample N images per lot and weather")
+    parser.add_argument("--hardware", default=platform.processor() or platform.machine())
+    parser.add_argument("--resamples", type=int, default=2000)
+    args = parser.parse_args(argv)
+    command = "python -m tools.evaluate_real " + " ".join((argv if argv is not None else sys.argv[1:]))
+    cv2.setNumThreads(1)
+
+    splits = json.loads(args.splits.read_text(encoding="utf-8")) if args.splits.is_file() else None
+    sample_source = (splits["splits"]["test_in_domain"] + splits["splits"]["test_cross_lot"]) if splits else []
+    sample_images = {i["image"] for i in select_eval_images(sample_source, per_bucket=25)}
+    if args.from_records:
+        records = load_records(args.records)
+    else:
+        assert splits is not None, "the frozen splits file is required"
+        items = select_eval_images(sample_source, per_bucket=args.per_bucket)
+        registry = ModelRegistry.from_manifest(MANIFEST_PATH, args.models_dir, strict=False)
+        adapters = {m: a for m in registry.model_ids() if m != "reference-v1" and (a := registry.get(m)) is not None}
+        records = collect(items, Path(splits["lotRoot"]), adapters)
+        save_records(records, args.records)
+    report = build_report(
+        records, sample_images=sample_images, command=command.strip(), hardware=args.hardware, resamples=args.resamples
+    )
+    args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    for name, data in report["models"].items():
+        o, c = data["overall"], data["crossLot"]
+        print(f"{name}: pooled F1={o['f1']} {o['intervals']['f1']} | held-out F1={c['f1']} {c['intervals']['f1']}")
+
+
+if __name__ == "__main__":
+    main()
