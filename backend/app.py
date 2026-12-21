@@ -1,6 +1,7 @@
 """Local API for Parking Occupancy estimation."""
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -33,6 +34,7 @@ from backend.demo_guard import (
     demo_uploads_per_visitor,
     expires_at_iso,
     is_demo_mode,
+    remove_upload_folder,
 )
 from backend.layouts import LayoutError, export_json_layout, parse_json_layout, parse_pklot_xml
 from backend.media import (
@@ -48,7 +50,7 @@ from backend.media import (
 from backend.models import ModelRegistry, ModelStatus
 from backend.storage import ROOT, ParkingError, SourceSpec, Store, utc_now
 from backend.uploads import ingest_uploaded_files
-from backend.vision import Space, State
+from backend.vision import BASELINE, Space, State
 from backend.visitors import VisitorScope
 
 DATA = ROOT / ".parking"
@@ -57,6 +59,7 @@ WEB = ROOT / "dist"
 PREFIX = "/api/v1/lots/{lot_id}"
 RUN = PREFIX + "/runs/{run_id}"
 RunId = Annotated[str, RoutePath(pattern=r"^[0-9a-f]{64}$")]
+UploadId = Annotated[str, RoutePath(pattern=r"^upload-[0-9a-f]{12}$")]
 FRAME = Annotated[int, Query(ge=0, lt=DEFAULT_BOUNDS.max_frames)]
 SOURCE = Annotated[str, Query(max_length=64)]
 SourceField = Annotated[str, Field(min_length=1, max_length=64)]
@@ -102,6 +105,12 @@ def uploads_dir() -> Path:
     if UPLOADS != default_uploads:
         return UPLOADS
     return runtime_data_dir() / "uploads"
+
+
+def models_dir() -> Path:
+    if configured := os.getenv("PARKING_MODELS_DIR"):
+        return Path(configured)
+    return DATA / "models"
 
 
 def local_database() -> Path:
@@ -189,7 +198,7 @@ async def lifespan(server: FastAPI):
     server.state.sources = load_all_catalog_sources()
     server.state.models = ModelRegistry.from_manifest(
         ROOT / "models" / "manifest.json",
-        DATA / "models",
+        models_dir(),
         strict=os.getenv("PARKING_STRICT_MODELS") == "1",
     )
     purge_demo_if_needed(server)
@@ -272,7 +281,7 @@ def get_source(request: Request, lot_id: str, source_id: str | None = None) -> S
     raise ParkingError("source_not_found", 404)
 
 
-def decode_source_media(spec: SourceSpec) -> tuple[str, list[np.ndarray], np.ndarray | None]:
+def decode_source_media(spec: SourceSpec, *, include_reference: bool = True) -> tuple[str, list[np.ndarray], np.ndarray | None]:
     try:
         if spec.kind == "video":
             if spec.media_path.resolve() != spec.media_path or not spec.media_path.is_file():
@@ -303,11 +312,18 @@ def decode_source_media(spec: SourceSpec) -> tuple[str, list[np.ndarray], np.nda
     if spec.source_hash and digest != spec.source_hash:
         raise ParkingError("invalid_clip", 422)
     reference = None
-    if spec.reference_path is not None:
+    if include_reference and spec.reference_path is not None:
         if not spec.reference_path.is_file():
             raise ParkingError("clip_unavailable", 503)
-        raw_ref = read_bounded_bytes(spec.reference_path, DEFAULT_BOUNDS.max_image_bytes)
-        reference, _, _, _ = decode_image_bytes(raw_ref, DEFAULT_BOUNDS)
+        try:
+            raw_ref = read_bounded_bytes(spec.reference_path, DEFAULT_BOUNDS.max_image_bytes)
+            reference, _, _, _ = decode_image_bytes(raw_ref, DEFAULT_BOUNDS)
+        except OSError as exc:
+            raise ParkingError("clip_unavailable", 503) from exc
+        except MediaError as exc:
+            raise ParkingError("reference_required", 422) from exc
+        if reference.shape != frames[0].shape:
+            raise ParkingError("reference_required", 422)
     return digest, frames, reference
 
 
@@ -324,7 +340,8 @@ def _source_summary(item: SourceSpec) -> dict:
         "attribution": item.attribution,
         "isUpload": item.is_upload,
         "suggestedSpaces": list(item.suggested_spaces),
-        "hasReference": item.reference_path is not None,
+        "hasReference": item.reference_path is not None and item.reference_path.is_file(),
+        "sampleHash": None if item.is_upload else item.source_hash,
     }
 
 
@@ -400,7 +417,7 @@ def catalog(lot_id: str, request: Request):
         "lotId": "demo",
         "tz": "UTC",
         "mode": "demo" if demo else "local",
-        "demoTtlMinutes": max(1, round(ttl_sec / 60)),
+        "demoTtlMinutes": max(1, math.ceil(ttl_sec / 60)),
         "width": first.width if first else 1280,
         "height": first.height if first else 720,
         "frames": first.frame_count if first else 1,
@@ -439,6 +456,24 @@ async def upload_media(lot_id: str, request: Request, files: list[UploadFile] = 
             cleanup_upload_files(up_dir, evicted, ttl_sec)
         purge_demo_if_needed(request.app)
         return {"source": _source_summary(spec)}
+
+
+@app.delete(PREFIX + "/uploads/{source_id}")
+def remove_upload(lot_id: str, source_id: UploadId, request: Request):
+    """Delete one of the caller's uploads: its files first, so a failed deletion can be retried."""
+    if lot_id != "demo":
+        raise ParkingError("lot_not_found", 404)
+    up_dir = getattr(request.app.state, "uploads_dir", UPLOADS)
+    visitor, repository = owner(request), store(request)
+    with admission(request):
+        if repository.get_uploaded_source(visitor, source_id, up_dir) is None:
+            raise ParkingError("source_not_found", 404)
+        try:
+            remove_upload_folder(up_dir, source_id)
+        except OSError as exc:
+            raise ParkingError("removal_incomplete", 503) from exc
+        repository.delete_upload(visitor, source_id)
+    return {"removed": source_id}
 
 
 @app.post(PREFIX + "/layouts/import")
@@ -510,6 +545,9 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
             item.model_id == body.modelVersion for item in registry(request).statuses()
         )
         raise ParkingError("model_unavailable" if known else "invalid_request", 422)
+    uses_reference = body.modelVersion == BASELINE
+    if uses_reference and spec.reference_path is None:
+        raise ParkingError("reference_required", 422)
     repository = store(request)
     with admission(request):
         visitor = owner(request)
@@ -520,7 +558,7 @@ def run_clip(lot_id: str, body: RunWrite, request: Request):
         if body.configVersion != version:
             raise ParkingError("calibration_conflict")
         started_at = utc_now()
-        source_hash, frames, reference = decode_source_media(spec)
+        source_hash, frames, reference = decode_source_media(spec, include_reference=uses_reference)
         run_id = repository.run_id(visitor, spec, source_hash, version, body.modelVersion)
         if existing := repository.completed(visitor, run_id):
             return existing

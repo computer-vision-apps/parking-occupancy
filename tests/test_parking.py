@@ -306,7 +306,7 @@ class DomainTest(unittest.TestCase):
                     self.assertEqual(client.get(BASE + "/frame?frame=0").status_code, 200)
                     self.assertEqual(client.get(BASE + "/frame?frame=99").status_code, 422)
                     self.assertEqual(client.get(BASE + "/frame?frame=0&sourceId=photo-1").status_code, 200)
-                    # Photo run without reference frame yields UNKNOWN with reference_required.
+                    # A reference-only photo cannot create a run without an empty reference.
                     self.assertEqual(
                         client.post(
                             BASE + "/spaces",
@@ -321,8 +321,8 @@ class DomainTest(unittest.TestCase):
                     photo_run = client.post(
                         BASE + "/runs",
                         json={"sourceId": "photo-1", "configVersion": 1, "modelVersion": BASELINE},
-                    ).json()
-                    self.assertEqual(photo_run["spaces"][0]["reason"], "reference_required")
+                    )
+                    self.assertEqual((photo_run.status_code, photo_run.json()["code"]), (422, "reference_required"))
                     # Request boundary and validation errors.
                     self.assertEqual(client.post(BASE + "/spaces", json={"bad": 1}).status_code, 422)
                     # Boundary headers, body limit, static files, and corrections via TestClient.

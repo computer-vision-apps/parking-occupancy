@@ -126,10 +126,23 @@ class Store:
             ).fetchall()
             doomed = rows[max(0, keep):]
             for row in doomed:
-                db.execute("DELETE FROM runs WHERE owner = ? AND source = ?", (owner, row["source_id"]))
-                db.execute("DELETE FROM calibrations WHERE owner = ? AND camera = ?", (owner, row["camera"]))
-                db.execute("DELETE FROM sources WHERE source_id = ? AND owner = ?", (row["source_id"], owner))
+                self._delete_upload_rows(db, owner, row["source_id"], row["camera"])
         return [row["source_id"] for row in doomed]
+
+    def delete_upload(self, owner: str, source_id: str) -> None:
+        """Delete this owner's upload with its runs, transitions, corrections and calibrations."""
+        with self.connection(write=True) as db:
+            row = db.execute(
+                "SELECT camera FROM sources WHERE source_id = ? AND is_upload = 1 AND owner = ?", (source_id, owner)
+            ).fetchone()
+            if row:
+                self._delete_upload_rows(db, owner, source_id, row["camera"])
+
+    @staticmethod
+    def _delete_upload_rows(db: sqlite3.Connection, owner: str, source_id: str, camera: str) -> None:
+        db.execute("DELETE FROM runs WHERE owner = ? AND source = ?", (owner, source_id))
+        db.execute("DELETE FROM calibrations WHERE owner = ? AND camera = ?", (owner, camera))
+        db.execute("DELETE FROM sources WHERE source_id = ? AND owner = ?", (source_id, owner))
 
     def purge_expired(
         self,
@@ -393,19 +406,32 @@ class Store:
                 "ORDER BY completed_at DESC, run_id DESC LIMIT 1",
                 (owner, source.id, cfg["configVersion"]),
             ).fetchone()
+            previous = None
+            if row is not None and row["as_of"] is None:
+                previous = db.execute(
+                    "SELECT as_of FROM runs WHERE owner = ? AND source = ? AND version = ? AND as_of IS NOT NULL "
+                    "ORDER BY as_of DESC LIMIT 1",
+                    (owner, source.id, cfg["configVersion"]),
+                ).fetchone()
         run = self.run_view(row) if row else None
         as_of = run["asOf"] if run else None
         expired = (
-            as_of is None or (datetime.now(UTC) - datetime.fromisoformat(as_of)).total_seconds() >= FRESH_SECONDS
+            as_of is not None and (datetime.now(UTC) - datetime.fromisoformat(as_of)).total_seconds() >= FRESH_SECONDS
         )
         lost = bool(
             run
             and run["unknown"] == run["total"]
             and all(space["reason"] == "poor_visibility" for space in run["spaces"])
         )
-        inferred = "uncalibrated" if not cfg["spaces"] else "awaiting_run"
-        reason = ("observation_lost" if lost else "expired" if expired else "recent_replay") if run else inferred
-        stale = expired or lost
+        if not run:
+            reason = "awaiting_run" if cfg["spaces"] else "uncalibrated"
+        elif lost:
+            reason = "observation_lost"
+        elif as_of is None:
+            reason = "no_observation"
+        else:
+            reason = "expired" if expired else "recent_replay"
+        stale = reason != "recent_replay"
         spaces = (
             [
                 {"spaceId": space["spaceId"], "state": "UNKNOWN", "confidence": None, "reason": reason}
@@ -417,7 +443,7 @@ class Store:
         return {
             "sourceId": source.id,
             "configVersion": cfg["configVersion"],
-            "asOf": as_of,
+            "asOf": previous["as_of"] if previous is not None else as_of,
             "stale": stale,
             "reason": reason,
             "runId": run["runId"] if run else None,

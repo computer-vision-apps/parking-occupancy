@@ -17,6 +17,13 @@ async function tabTo(page, locator) {
 test("keyboard calibration, replay, review, and covered feed @desktop", async ({ page, request, baseURL }) => {
   const errors = []
   const foreign = []
+  let refused = false
+  await page.route(api + "/runs", async route => {
+    if (route.request().method() === "POST" && !refused) {
+      refused = true
+      await route.fulfill({ status: 429, json: { code: "processing_busy" } })
+    } else await route.continue()
+  })
   page.on("pageerror", error => { errors.push(error.message); console.log("Page error:", error.stack) })
   page.on("response", res => { if (res.status() >= 400) console.log(res.status(), res.url()) })
   page.on("request", req => {
@@ -136,10 +143,11 @@ test("content model failure uses the bundled messages", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Demonstration lot" })).toBeVisible()
 })
 
-test("upload image, click-draw bay, duplicate, nudge with arrow keys, and run estimate", async ({ page }) => {
+/** Upload a generated photo, click-draw a bay, duplicate and nudge it, then save. Shared by both model profiles. */
+async function uploadAndCalibrate(page) {
   await page.goto("/")
   await expect(page.getByRole("heading", { name: "Upload photo, video, or time-lapse" })).toBeVisible()
-  // Generate a minimal valid 120x90 PNG in browser canvas to upload.
+  // Generate a minimal valid 160x120 PNG in browser canvas to upload.
   const pngBuffer = await page.evaluate(async () => {
     const c = document.createElement("canvas")
     c.width = 160; c.height = 120
@@ -170,12 +178,20 @@ test("upload image, click-draw bay, duplicate, nudge with arrow keys, and run es
   await expect(page.getByLabel("Bay ID")).toHaveValue("A")
   await page.getByRole("button", { name: "Duplicate bay" }).click()
   await expect(page.getByLabel("Bay ID")).toHaveValue("B")
+  const nudged = page.getByRole("spinbutton", { name: "Vertex 1 X" })
+  const before = Number(await nudged.inputValue())
   await canvas.focus()
   await page.keyboard.press("ArrowRight")
+  await expect.poll(async () => Number(await nudged.inputValue())).toBeGreaterThan(before)
   await page.getByRole("button", { name: "Save calibration" }).click()
   await expect(page.getByText("Calibration saved as revision 1.")).toBeVisible()
-  await page.getByRole("button", { name: "Run estimate" }).click()
-  await expect(page.getByText("Reviewing a stored replay")).toBeVisible()
+  const sourceId = await page.getByLabel("Source clip").inputValue()
+  const saved = await page.request.get(api + "/spaces?sourceId=" + sourceId).then(response => response.json())
+  expect(saved.spaces.map(space => space.spaceId)).toEqual(["A", "B"])
+  return { sourceId, saved }
+}
+
+async function checkEvaluation(page) {
   const realBtn = page.getByRole("button", { name: "Real test split (PKLot)" })
   await expect(realBtn).toHaveAttribute("aria-pressed", "true")
   await expect(page.getByRole("region", { name: "Real-lot model comparison" })).toBeVisible()
@@ -186,12 +202,67 @@ test("upload image, click-draw bay, duplicate, nudge with arrow keys, and run es
   await page.getByRole("button", { name: /Synthetic video timing/ }).click()
   await expect(page.getByText("Synthetic clips use 480 × 280 procedural 3-bay video")).toBeVisible()
   await realBtn.click()
-  const axeSrc = await import("node:fs/promises").then(fs => fs.readFile(axePath, "utf-8"))
-  await page.evaluate(axeSrc)
-  const v = await page.evaluate(async () => (await window.axe.run({
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-  })).violations)
-  expect(v).toEqual([])
+  await expectNoAxeViolations(page)
+}
+
+const trainedModels = async page => (await page.request.get(api + "/catalog").then(response => response.json()))
+  .models.filter(id => id !== "reference-v1")
+const storedRuns = (page, sourceId) =>
+  page.request.get(api + "/runs?sourceId=" + sourceId).then(response => response.json())
+
+test("upload with a trained model produces a stored replay @models", async ({ page }) => {
+  expect(await trainedModels(page), "needs verified weights in .parking/models or PARKING_MODELS_DIR")
+    .not.toHaveLength(0)
+  const { sourceId } = await uploadAndCalibrate(page)
+  await page.getByRole("button", { name: "Run estimate" }).click()
+  await expect(page.getByText("Reviewing a stored replay")).toBeVisible()
+  const runs = await storedRuns(page, sourceId)
+  expect(runs).toHaveLength(1)
+  expect(runs[0].modelVersion).not.toBe("reference-v1")
+  expect(runs[0].total).toBe(2)
+  await page.reload()
+  await page.getByLabel("Source clip").selectOption(sourceId)
+  await expect(page.getByText("Reviewing a stored replay")).toBeVisible()
+  await expect(page.getByText("Revision 1", { exact: true })).toBeVisible()
+  expect((await storedRuns(page, sourceId))[0].runId).toBe(runs[0].runId)
+  await checkEvaluation(page)
+})
+
+test("upload without trained models keeps the bays and creates no run @no-models", async ({ page }) => {
+  expect(await trainedModels(page)).toEqual([])
+  const submitted = []
+  page.on("request", req => {
+    if (req.method() === "POST" && req.url().endsWith(api + "/runs")) submitted.push(req.url())
+  })
+  const { sourceId, saved } = await uploadAndCalibrate(page)
+  const run = page.getByRole("button", { name: "Run estimate" })
+  await expect(run).toBeDisabled()
+  await expect(page.getByRole("note")).toContainText("needs a compatible empty-lot reference or a verified model")
+  await expect(page.getByText("No trained model is installed")).toBeVisible()
+  // The server refuses too, so no client can create a run that could only say "unknown".
+  for (const [modelVersion, code] of [["cnn-mobilenetv3-v1", "model_unavailable"],
+                                     ["reference-v1", "reference_required"]]) {
+    const refused = await page.request.post(api + "/runs", {
+      data: { sourceId, configVersion: saved.configVersion, modelVersion },
+    })
+    expect([refused.status(), (await refused.json()).code]).toEqual([422, code])
+  }
+  expect(await storedRuns(page, sourceId)).toEqual([])
+  await page.reload()
+  await page.getByLabel("Source clip").selectOption(sourceId)
+  await expect(page.getByText("Revision 1", { exact: true })).toBeVisible()
+  await expect(page.getByLabel("Bay ID")).toHaveValue("A")
+  await expect(page.getByText("Completed runs will appear here.")).toBeVisible()
+  await page.getByRole("button", { name: "Check model availability again" }).click()
+  await expect(run).toBeDisabled()
+  expect(submitted).toEqual([])
+  // Recovery: the bundled example still runs with the built-in reference.
+  await page.getByRole("button", { name: "Use the three-bay example" }).click()
+  const save = page.getByRole("button", { name: "Save calibration" })
+  if (await save.isEnabled()) await save.click()
+  await run.click()
+  await expect(page.getByText("1 occupied · 1 free · 1 unknown")).toBeVisible()
+  await checkEvaluation(page)
 })
 
 test("public demo banner and attributed PKLot sample inspection remain accessible", async ({ page }) => {
@@ -237,21 +308,42 @@ const clean = {
   ],
 }
 
-test("uninstalled models list the exact commands and the baseline warns on photos", async ({ page }) => {
+test("uninstalled models block photo estimates and offer setup, retry and a working sample", async ({ page }) => {
   await page.route("/api/v1/lots/demo/catalog", async route => {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), ...clean } })
   })
   await page.goto("/")
   await page.getByLabel("Source clip").selectOption("pklot-ufpr04-sunny")
-  await expect(page.getByLabel("Model", { exact: true })).toHaveValue("reference-v1")
-  await expect(page.getByRole("note")).toContainText("every bay will show as unknown")
+  await expect(page.getByRole("note")).toBeVisible()
+  const save = page.getByRole("button", { name: "Save calibration" })
+  if (await save.isEnabled()) await save.click()
+  await expect(page.getByText("Revision 1", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Run estimate" })).toBeDisabled()
+  await expect(page.getByRole("note")).toContainText("needs a compatible empty-lot reference or a verified model")
+  await expect(page.getByText("Observation expired")).toHaveCount(0)
+  await page.getByText("Recorded CNN result for this sample").click()
+  await expect(page.getByText("25 occupied · 3 free · 0 unknown", { exact: true })).toBeVisible()
+  await expect(page.getByText("Completed runs will appear here.")).toBeVisible()
   const help = page.getByText("Models you can add (2 not installed)")
   await help.click()
   await expect(page.getByText("python -m tools.train_cnn")).toBeVisible()
   await expect(page.getByText("python -m tools.download_models")).toBeVisible()
-  await page.getByLabel("Source clip").selectOption("three-bay")
+  await page.getByRole("button", { name: "Check model availability again" }).click()
+  await expect(page.getByRole("button", { name: "Check model availability again" })).toBeEnabled()
+  await page.reload()
+  await page.getByLabel("Source clip").selectOption("pklot-ufpr04-sunny")
+  await expect(page.getByText("Revision 1", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Use the three-bay example" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByLabel("Source clip")).toBeFocused()
   await expect(page.getByRole("note")).toHaveCount(0)
+  await expect(page.getByText("Recorded CNN result for this sample")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Run estimate" })).toBeVisible()
+  if (await save.isEnabled()) await save.click()
+  await page.getByRole("button", { name: "Run estimate" }).click()
+  await expect(page.getByText("1 occupied · 1 free · 1 unknown")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Run estimate" })).toBeEnabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     await page.evaluate(() => window.innerWidth))
   await expectNoAxeViolations(page)

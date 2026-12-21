@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -101,24 +101,30 @@ class ModelRegistry:
     def __init__(self, adapters: dict[str, OccupancyAdapter] | None = None):
         self._adapters: dict[str, OccupancyAdapter] = {BASELINE: ReferenceAdapter()}
         self._status: dict[str, ModelStatus] = {BASELINE: ModelStatus(BASELINE, "available")}
+        self._paths: dict[str, Path] = {}
         if adapters:
-            self._adapters.update(adapters)
+            for adapter in adapters.values():
+                self.register(adapter)
 
     def register(self, adapter: OccupancyAdapter) -> None:
         self._adapters[adapter.model_id] = adapter
         self._status[adapter.model_id] = ModelStatus(adapter.model_id, "available")
 
     def get(self, model_id: str) -> OccupancyAdapter | None:
-        return self._adapters.get(model_id)
+        return self._adapters.get(model_id) if self.status(model_id).state == "available" else None
 
     def model_ids(self) -> list[str]:
-        return list(self._adapters.keys())
+        return [model_id for model_id in self._adapters if self.get(model_id) is not None]
 
     def status(self, model_id: str) -> ModelStatus:
-        return self._status.get(model_id) or ModelStatus(model_id, "missing")
+        status = self._status.get(model_id) or ModelStatus(model_id, "missing")
+        path = self._paths.get(model_id)
+        if path is not None and not path.is_file():
+            return replace(status, state="missing", detail=f"missing_artifact:{path.name}")
+        return status
 
     def statuses(self) -> list[ModelStatus]:
-        return list(self._status.values())
+        return [self.status(model_id) for model_id in self._status]
 
     @classmethod
     def from_manifest(
@@ -146,8 +152,9 @@ class ModelRegistry:
             acquisition = entry.get("acquire") or {}
             acquire = tuple(acquisition.get("commands", []))
             method = acquisition.get("method")
+            path = artifacts_dir / meta.filename
             try:
-                data = read_verified(artifacts_dir / meta.filename, meta.sha256)
+                data = read_verified(path, meta.sha256)
                 adapter = _build_adapter(meta, data, entry.get("config") or {})
             except ModelVerificationError as exc:
                 if strict:
@@ -160,4 +167,6 @@ class ModelRegistry:
                 continue
             if adapter is not None:
                 registry.register(adapter)
+                registry._paths[meta.model_id] = path
+                registry._status[meta.model_id] = ModelStatus(meta.model_id, "available", None, acquire, method)
         return registry

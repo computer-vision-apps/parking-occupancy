@@ -3,14 +3,17 @@ import type { FormEvent } from "react"
 import { Camera, symbols } from "./Camera"
 import { CalibrationEditor, clampCoord, draftFrom, nextBayId, nudgePolygon, parseDraft, type DraftBay } from "./Calibration"
 import { Comparison, Review, StateMark } from "./Review"
-import { ModelHelp, usableModel } from "./ModelHelp"
-import { errorKey, request, sourceQuery, states, type Calibration, type Catalog, type Evaluation,
+import { ModelHelp, compatibleModels } from "./ModelHelp"
+import { errorKey, request, RequestError, sourceQuery, states, type Calibration, type Catalog, type Evaluation,
   type Model, type Occupancy, type Run, type RunDetail, type Source, type State } from "./api"
 import { formattedTime, percent, t, type Key } from "./content"
 
 export type DraftSession = { base: Calibration; draft: DraftBay[] }
 type LoadedRun = { detail: RunDetail; evaluation: Evaluation }
 type Notice = { key: Key; alert: boolean; version?: number }
+
+/** The server no longer has this source: an expired or removed upload, not an outage. */
+const isGone = (error: unknown) => error instanceof RequestError && error.code === "source_not_found"
 
 function Summary({ occupancy, offline }: { occupancy: Occupancy; offline: boolean }) {
   const counts = offline ? { occupied: 0, free: 0, unknown: occupancy.total } : occupancy
@@ -31,8 +34,9 @@ function Summary({ occupancy, offline }: { occupancy: Occupancy; offline: boolea
   </section>
 }
 
-export function Workspace({ source, catalog, drafts }: {
+export function Workspace({ source, catalog, drafts, refreshCatalog, showSample, onGone }: {
   source: Source; catalog: Catalog; drafts: Map<string, DraftSession>
+  refreshCatalog: () => Promise<void>; showSample?: () => void; onGone: (sourceId: string) => void
 }) {
   const query = sourceQuery(source)
   const [config, setConfig] = useState<Calibration | null>(null)
@@ -46,7 +50,10 @@ export function Workspace({ source, catalog, drafts }: {
   const [reviewBay, setReviewBay] = useState("")
   const [view, setView] = useState<"calibration" | "replay">("calibration")
   const [frame, setFrame] = useState(Math.max(0, source.frames - 1))
-  const [model, setModel] = useState<Model>(usableModel(catalog.models, source))
+  const [selectedModel, setModel] = useState<Model>("")
+  const models = compatibleModels(catalog.models, source)
+  const model = models.includes(selectedModel) ? selectedModel : models[0]
+  const [checkingModels, setCheckingModels] = useState(false)
   const [busy, setBusy] = useState<"save" | "run" | "review" | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [latest, setLatest] = useState<Calibration | null>(null)
@@ -86,9 +93,13 @@ export function Workspace({ source, catalog, drafts }: {
       setHistory(runs)
       setNetworkError(null)
     }
-    load().catch(error => { if (!abort.signal.aborted) setNetworkError(errorKey(error)) })
+    load().catch(error => {
+      if (abort.signal.aborted) return
+      if (isGone(error)) onGone(source.id)
+      else setNetworkError(errorKey(error))
+    })
     return () => abort.abort()
-  }, [query, source, loadRun, attempt, drafts])
+  }, [query, source, loadRun, attempt, drafts, onGone])
 
   useEffect(() => {
     let stopped = false
@@ -100,14 +111,15 @@ export function Workspace({ source, catalog, drafts }: {
         const current = await request<Occupancy>("/occupancy" + query, { signal })
         if (!stopped) { setOccupancy(current); setNetworkError(null) }
       } catch (error) {
-        if (!stopped) setNetworkError(errorKey(error))
+        if (!stopped && isGone(error)) onGone(source.id)
+        else if (!stopped) setNetworkError(errorKey(error))
       } finally {
         if (!stopped) timer = setTimeout(refresh, 2500)
       }
     }
     if (config) timer = setTimeout(refresh, 2500)
     return () => { stopped = true; abort.abort(); clearTimeout(timer) }
-  }, [config, query])
+  }, [config, query, source.id, onGone])
 
   if (!config || !occupancy) return <section className="panel">
     <p role={networkError ? "alert" : "status"}>{t(networkError ? "loadError" : "loading")}</p>
@@ -142,11 +154,13 @@ export function Workspace({ source, catalog, drafts }: {
       setOccupancy(await request<Occupancy>("/occupancy" + query))
       setNotice({ key: "saved", alert: false, version: saved.configVersion })
     } catch (error) {
-      setNotice({ key: errorKey(error), alert: true })
+      if (isGone(error)) onGone(source.id)
+      else setNotice({ key: errorKey(error), alert: true })
     } finally { setBusy(null) }
   }
 
   async function runClip() {
+    if (!model) return
     setBusy("run")
     setNotice(null)
     try {
@@ -162,8 +176,17 @@ export function Workspace({ source, catalog, drafts }: {
       setHistory(runs)
       setFrame(Math.max(0, source.frames - 1))
     } catch (error) {
-      setNotice({ key: errorKey(error), alert: true })
+      if (isGone(error)) onGone(source.id)
+      else setNotice({ key: errorKey(error), alert: true })
     } finally { setBusy(null) }
+  }
+
+  async function checkModels() {
+    setCheckingModels(true)
+    setNotice(null)
+    try { await refreshCatalog() }
+    catch (error) { setNotice({ key: errorKey(error), alert: true }) }
+    finally { setCheckingModels(false) }
   }
 
   async function selectRun(id: string) {
@@ -277,15 +300,20 @@ export function Workspace({ source, catalog, drafts }: {
         <div className="run-controls">
           <div className="model-control">
             <label htmlFor="model-select">{t("inference")}</label>
-            <select id="model-select" value={model} disabled={!!busy} onChange={event => {
-            setModel(catalog.models.find(value => value === event.target.value) ?? (catalog.models[0] ?? "reference-v1"))
-          }}>{catalog.models.map(value => <option key={value} value={value}>{t(value as Key)}</option>)}</select>
+            <select id="model-select" value={model ?? ""} disabled={!!busy || !model}
+              onChange={event => setModel(event.target.value)}>
+              {models.length === 0 && <option value="">{t("noCompatibleModel")}</option>}
+              {models.map(value => <option key={value} value={value}>{t(value as Key)}</option>)}
+            </select>
           </div>
-          <button type="button" disabled={!!busy || dirty || !savedConfig.configVersion} onClick={() => void runClip()}>
+          <button type="button" disabled={!!busy || !model || dirty || !savedConfig.configVersion}
+            onClick={() => void runClip()}>
             {t(busy === "run" ? "working" : "run")}</button>
         </div>
         {(dirty || !savedConfig.configVersion) && <p className="muted">{t("saveFirst")}</p>}
-        <ModelHelp catalog={catalog} source={source} model={model} />
+        <ModelHelp catalog={catalog} source={source} checking={checkingModels} retry={() => void checkModels()}
+          blocked={!model || notice?.key === "modelUnavailable" || notice?.key === "referenceMissingNote"}
+          showSample={showSample} />
       </section>
       <section className="panel calibration-panel" id="calibration" aria-labelledby="calibration-title">
         <div className="panel-heading"><h2 id="calibration-title">{t("calibration")}</h2>
