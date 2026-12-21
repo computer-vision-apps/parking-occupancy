@@ -18,6 +18,16 @@ When you want to calibrate bays and estimate occupancy on your own lot footage r
 3. Click **Upload & inspect**.
 4. Your new entry (`Uploaded · upload-...`) is selected automatically in **Source clip**.
 
+The panel says how your media will be handled before you send it. The upload controls stay disabled while the app is
+still checking, or if it cannot get a clear answer from the server; select **Retry** or **Check upload handling again**.
+The app checks once more when you press **Upload & inspect**. If the handling changed (for example the server is now a
+public demo, or the trained model is gone), nothing is sent until you have read the new notice and pressed it again.
+Without a trained model the panel tells you that an upload can be outlined and saved but not estimated.
+
+**Keeping and removing.** On your own computer uploads are saved in the app's data folder (`.parking/uploads` unless
+`PARKING_DATA_DIR` is set) and stay there until removed. Select the upload in **Source clip**, then **Remove this
+upload** and **Remove permanently**. This deletes its files, saved bays, runs and corrections. It cannot be undone.
+
 ### What you see
 A confirmation status line reads `Loaded uploaded media (W × H, N frames).` and the preview canvas displays frame 1. Invalid files display a descriptive alert instead of freezing or crashing.
 
@@ -27,7 +37,7 @@ A confirmation status line reads `Loaded uploaded media (W × H, N frames).` and
 Incoming multipart data streams to a temporary file bounded by byte caps (`LocalBoundary`), then headers (`IHDR` / JPEG `SOFn` / PyAV container & codec checks) are verified before decoding full pixel arrays and saving a content hash in [backend/uploads.py](../backend/uploads.py) and [backend/media.py](../backend/media.py).
 
 ### Limits
-- On the public demo, your uploads and everything you do with them are visible only to your browser and are deleted within the time shown in the banner. Clearing your cookies hides them early. If the demo is full you will see "The demo is holding as many uploads as it allows"; try again in a few minutes.
+- On the public demo, your uploads and everything you do with them are visible only to your browser. They are deleted after the time shown in the banner (the cleanup runs at least once a minute), or at once if you remove them. Clearing your cookies hides them early. If the demo is full you will see "The demo is holding as many uploads as it allows"; try again in a few minutes.
 - Images must be between `64 × 64` and `3840 × 2160` pixels (max 16 MiB).
 - Videos are capped at 64 MiB, 30 seconds, and 300 frames (60 frames in public demo mode), supporting H.264 MP4 and VP8/VP9/AV1 WebM only.
 - Time-lapses allow up to 60 matching-dimension frames locally (16 in demo mode); mismatched image dimensions are rejected.
@@ -113,7 +123,7 @@ Every model implements the shared `OccupancyAdapter` interface in [backend/visio
 - **Reference baseline (`reference-v1`):** Compares pixel difference against an empty background frame (usable when a clean empty reference frame exists).
 
 ### Limits
-- **Reference baseline** needs an empty-lot photo. The three-bay sample has one; your uploads and the PKLot photos do not, so every bay shows `Unknown`. The app warns you and picks an installed trained model for those sources.
+- **Reference baseline** needs an empty-lot photo. The three-bay sample has one; your uploads and the PKLot photos do not, so the app does not offer it for them. It picks an installed trained model, or blocks **Run estimate** and explains how to add one.
 - A trained model whose file does not match its recorded checksum is not loaded; **Models you can add** says so and shows how to replace it.
 - **YOLOX-s** loses accuracy on tiny vehicles in distant high-angle lots after input downscaling.
 
@@ -134,7 +144,9 @@ Read the three summary cards at the top of the workspace, then check individual 
 - **● Occupied** (amber): Vehicle detected inside the stall.
 - **◇ Free** (teal): Stall appears open.
 - **△ Unknown** (lavender with diagonal hatch): Low brightness, glare/contrast collapse, obscured view, or uncertain classifier margin.
-- **Freshness banner:** Displays **Recent replay** for current clips, or **Observation lost** / **The local parking service is unavailable. Displayed results are historical.** if a feed stops or the backend disconnects.
+- **Freshness banner:** Displays **Recent replay** within the freshness window, **Observation expired** when that window
+  passes, **No usable observation** when a run could not establish an observation, and **Observation lost** when the bays
+  are obscured. A service outage shows the offline message and keeps the stored replay available for historical review.
 
 ![Summary cards and per-bay symbol overlays on PKLot UFPR04](dashboard.png)
 

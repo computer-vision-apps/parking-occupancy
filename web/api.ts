@@ -9,6 +9,7 @@ export type Source = {
   id: string; kind: "image" | "video" | "timelapse"; width: number; height: number; frames: number; fps: number
   condition: string; split: string; attribution?: string | null; isUpload?: boolean; suggestedSpaces: Space[]
   hasReference?: boolean
+  sampleHash?: string | null
 }
 export type ModelStatus = {
   modelId: string; state: "available" | "missing" | "refused"; method: "download" | "train" | null
@@ -16,8 +17,8 @@ export type ModelStatus = {
 }
 export type Catalog = {
   width: number; height: number; fps: number; frames: number
-  mode?: "local" | "demo"; demoTtlMinutes?: number
-  models: Model[]; modelStatus?: ModelStatus[]; sources: Source[]
+  mode: "local" | "demo"; demoTtlMinutes?: number
+  models: Model[]; modelStatus: ModelStatus[]; sources: Source[]
 }
 export type Calibration = { sourceId: string; configVersion: number; spaces: Space[] }
 export type BayReading = { spaceId: string; state: State; confidence: number | null; reason: Key }
@@ -114,7 +115,8 @@ export function errorKey(error: unknown): Key {
   const messages: Record<string, Key> = {
     calibration_conflict: "conflict", invalid_request: "invalidRequest", invalid_polygon: "invalidPolygon",
     overlapping_spaces: "invalidPolygon", duplicate_space: "invalidPolygon", invalid_clip: "invalidClip",
-    clip_unavailable: "clipUnavailable", processing_busy: "processingBusy", rate_limited: "rateLimited",
+    clip_unavailable: "clipUnavailable", reference_required: "referenceMissingNote",
+    processing_busy: "processingBusy", rate_limited: "rateLimited",
     demo_capacity: "demoFull", model_unavailable: "modelUnavailable", invalid_visitor: "invalidVisitor",
     job_cpu_limit: "jobCpuLimit", calibration_required: "saveFirst",
     media_too_large: "mediaTooLarge", unsupported_media_type: "unsupportedMedia", unsupported_codec: "unsupportedMedia",
@@ -123,35 +125,51 @@ export function errorKey(error: unknown): Key {
     dimensions_too_large: "invalidDimensions", invalid_aspect_ratio: "invalidDimensions",
     mismatched_dimensions: "mismatchedDimensions", invalid_xml: "invalidLayoutFile",
     invalid_json: "invalidLayoutFile", invalid_layout: "invalidLayoutFile", empty_layout: "invalidLayoutFile",
-    layout_too_large: "invalidLayoutFile",
+    layout_too_large: "invalidLayoutFile", removal_incomplete: "removeFailed",
   }
   return messages[error.code] ?? "genericError"
 }
 
-export async function request<T>(path: string, options?: { body?: unknown; signal?: AbortSignal }): Promise<T> {
-  const signal = options?.signal ?? AbortSignal.timeout(15000)
-  const response = await fetch(root + path, options?.body === undefined ? { signal } : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body), signal,
-  })
+async function requestJson<T>(path: string, init: RequestInit, retryBusy = false): Promise<T> {
+  const response = await fetch(root + path, init)
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
-    throw new RequestError(typeof payload?.code === "string" ? payload.code : "request_failed", response.status)
+    const code = typeof payload?.code === "string" ? payload.code : "request_failed"
+    // Admission rejected the request before decoding or writing anything.
+    if (retryBusy && response.status === 429 && code === "processing_busy") {
+      await new Promise(resolve => setTimeout(resolve, 350))
+      return requestJson<T>(path, init)
+    }
+    throw new RequestError(code, response.status)
   }
   return response.json() as Promise<T>
+}
+
+export function request<T>(path: string, options?: { body?: unknown; signal?: AbortSignal }): Promise<T> {
+  const signal = options?.signal ?? AbortSignal.timeout(15000)
+  return requestJson<T>(path, options?.body === undefined ? { signal } : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options.body), signal,
+  }, path === "/runs")
 }
 
 export async function uploadMedia(files: File[]): Promise<Source> {
   const form = new FormData()
   for (const file of files) form.append("files", file, file.name)
-  const response = await fetch(root + "/uploads", {
+  const data = await requestJson<{ source: Source }>("/uploads", {
     method: "POST", body: form, signal: AbortSignal.timeout(30000),
-  })
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null)
-    throw new RequestError(typeof payload?.code === "string" ? payload.code : "request_failed", response.status)
-  }
-  const data = await response.json() as { source: Source }
+  }, true)
   return data.source
+}
+
+export async function removeUpload(sourceId: string): Promise<void> {
+  try {
+    await requestJson<unknown>("/uploads/" + encodeURIComponent(sourceId), {
+      method: "DELETE", signal: AbortSignal.timeout(15000),
+    }, true)
+  } catch (error) {
+    // Already gone (removed elsewhere or expired) is the outcome the user asked for.
+    if (!(error instanceof RequestError && error.code === "source_not_found")) throw error
+  }
 }
 
 export async function importLayout(

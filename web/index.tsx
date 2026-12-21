@@ -1,40 +1,56 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { request, type Catalog, type Source } from "./api"
+import type { Source } from "./api"
 import { Benchmark } from "./Benchmark"
-import { loadContent, t, type Key } from "./content"
+import { useCatalog } from "./catalog"
+import { loadContent, minutes, t, type Key } from "./content"
 import { UploadForm } from "./Upload"
 import { Workspace, type DraftSession } from "./Workspace"
 import "./parking.css"
 
 function App() {
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const { catalog, status, verify, setCatalog } = useCatalog()
   const [active, setActive] = useState("")
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
   const [drafts] = useState(() => new Map<string, DraftSession>())
+  const sourceSelect = useRef<HTMLSelectElement>(null)
+  const focusSource = useRef(false)
+  const [vanished, setVanished] = useState(false)
 
+  const handleGone = useCallback((sourceId: string) => {
+    drafts.delete(sourceId)
+    setVanished(true)
+    setCatalog(curr => curr && { ...curr, sources: curr.sources.filter(item => item.id !== sourceId) })
+  }, [drafts, setCatalog])
+
+  // Move focus only after the render that shows the control (retry and removal make their own control vanish).
   useEffect(() => {
-    const abort = new AbortController()
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)])
-    request<Catalog>("/catalog", { signal }).then(data => {
-      setCatalog(data)
-      setActive(current => current && data.sources.some(s => s.id === current) ? current : (data.sources[0]?.id ?? ""))
-    }).catch(() => {
-      if (!abort.signal.aborted) setFailed(true)
-    })
-    return () => abort.abort()
-  }, [attempt])
+    if (!focusSource.current || !sourceSelect.current) return
+    focusSource.current = false
+    sourceSelect.current.focus()
+  }, [catalog, active])
 
   function handleUploaded(created: Source) {
+    setVanished(false)
     setCatalog(curr => curr
-      ? { ...curr, sources: [created, ...curr.sources.filter(item => item.id !== created.id)] }
-      : { width: created.width, height: created.height, fps: created.fps, frames: created.frames, models: ["reference-v1"], sources: [created] }
-    )
+      && { ...curr, sources: [created, ...curr.sources.filter(item => item.id !== created.id)] })
     setActive(created.id)
   }
 
+  function handleRemoved(sourceId: string) {
+    drafts.delete(sourceId)
+    setVanished(false)
+    focusSource.current = true
+    setCatalog(curr => curr && { ...curr, sources: curr.sources.filter(item => item.id !== sourceId) })
+  }
+
+  async function reload() {
+    focusSource.current = true
+    try { await verify() } catch { focusSource.current = false }
+  }
+
   const source = catalog?.sources.find(item => item.id === active) ?? catalog?.sources[0]
+  // Pin the shown source, so a later catalog check cannot switch the view (for example to a newer upload).
+  if (source && source.id !== active) setActive(source.id)
   const sourceBadgeKey: Key = source?.isUpload
     ? "sampleUpload"
     : source?.id.startsWith("pklot-") ? "sampleReal" : "sample"
@@ -51,26 +67,37 @@ function App() {
       </div>
     </header>
     {catalog?.mode === "demo" && <div className="demo-banner" role="region" aria-label={t("demoBannerLabel")}>
-      <div className="content">{t("demoBannerText", { minutes: catalog.demoTtlMinutes ?? 15 })}</div>
+      <div className="content">{t("demoBannerText", { time: minutes(catalog.demoTtlMinutes ?? 0) })}</div>
     </div>}
     <main id="main" tabIndex={-1} className="content">
       <div className="page-heading">
-        <div><span className="source-tag">{t(sourceBadgeKey)}</span>
+        <div>{source && <span className="source-tag">{t(sourceBadgeKey)}</span>}
           <h1>{t("site")}</h1><p>{t("subtitle")}</p>
         </div>
         {catalog && catalog.sources.length > 0 && <label className="source-select">{t("sourceLabel")}
-          <select value={source?.id ?? ""} onChange={event => setActive(event.target.value)}>
+          <select ref={sourceSelect} value={source?.id ?? ""} onChange={event => {
+            setVanished(false)
+            setActive(event.target.value)
+          }}>
             {catalog.sources.map(item => <option key={item.id} value={item.id}>
               {t("sourceOption", { condition: t(item.condition as Key), id: item.id })}
             </option>)}
           </select>
         </label>}
       </div>
-      <UploadForm onUploaded={handleUploaded} />
-      {source && catalog ? <Workspace key={source.id} source={source} catalog={catalog} drafts={drafts} />
-        : <section className="panel">
-          <p role={failed ? "alert" : "status"}>{t(failed ? "loadError" : "loading")}</p>
-          {failed && <button type="button" onClick={() => { setFailed(false); setAttempt(attempt + 1) }}>{t("retry")}</button>}
+      {vanished && <p className="notice upload-panel" role="status">{t("uploadVanished")}</p>}
+      <UploadForm catalog={catalog} status={status} verify={verify} selected={source}
+        onUploaded={handleUploaded} onRemoved={handleRemoved} />
+      {source && catalog ? <Workspace key={source.id} source={source} catalog={catalog} drafts={drafts}
+        refreshCatalog={async () => { await verify() }} onGone={handleGone}
+        showSample={source.id !== "three-bay" && catalog.sources.some(item => item.id === "three-bay") ? () => {
+          setActive("three-bay")
+          sourceSelect.current?.focus()
+        } : undefined} />
+        : !catalog && <section className="panel">
+          <p role={status === "unverified" ? "alert" : "status"}>
+            {t(status === "unverified" ? "loadError" : "loading")}</p>
+          {status === "unverified" && <button type="button" onClick={() => void reload()}>{t("retry")}</button>}
         </section>}
       <Benchmark />
     </main>

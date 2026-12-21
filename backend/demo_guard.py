@@ -137,6 +137,14 @@ class SlidingWindowRateLimiter:
             return None
 
 
+def remove_upload_folder(upload_root: Path, source_id: str) -> None:
+    """Delete one upload's folder, raising OSError if any file stays behind."""
+    root = upload_root.resolve()
+    target = (root / source_id).resolve()
+    if target.parent == root and target.is_dir():
+        shutil.rmtree(target)
+
+
 def cleanup_upload_files(upload_root: Path, removed_ids: list[str], ttl_seconds: int) -> None:
     """Remove upload directories matching removed source IDs or exceeding TTL age."""
     if not upload_root.is_dir():

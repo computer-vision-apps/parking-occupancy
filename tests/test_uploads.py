@@ -13,7 +13,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 from backend.app import app, local_database
-from backend.vision import BASELINE
+from tools.evaluate import synthetic_classical_adapter
 from tools.fixture import ACCEPTANCE, ROOT, build_clip
 
 DATA = ROOT / ".parking"
@@ -108,9 +108,11 @@ class UploadAndLayoutApiTest(unittest.TestCase):
                 self.assertEqual((tl["kind"], tl["frames"]), ("timelapse", 3))
                 self.assertEqual(client.get(BASE + f"/frame?sourceId={tl['id']}&frame=2").status_code, 200)
                 client.post(BASE + "/spaces", json={"sourceId": tl["id"], "expectedVersion": 0, "spaces": spaces})
+                adapter = synthetic_classical_adapter()
+                app.state.models.register(adapter)
                 run = client.post(
                     BASE + "/runs",
-                    json={"sourceId": tl["id"], "configVersion": 1, "modelVersion": BASELINE},
+                    json={"sourceId": tl["id"], "configVersion": 1, "modelVersion": adapter.model_id},
                 )
                 self.assertEqual(run.status_code, 200)
 

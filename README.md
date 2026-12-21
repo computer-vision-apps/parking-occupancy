@@ -12,13 +12,17 @@ shows which occupied bays an estimator wrongly calls free, which is what matters
 ## What you can do
 
 - **Upload** a PNG or JPEG photo, a short MP4 or WebM clip (30 s or 300 frames at most), or an ordered set of photos.
+  Uploading stays paused until the server confirms how it will handle the media. If a check fails, retry it to resume.
+  If the mode or retention changes, review the updated notice and submit again. The upload panel explains when
+  trained models are missing. Local uploads are kept until you select **Remove this upload**.
 - **Draw** bay outlines with the mouse or keyboard, or import PKLot XML and JSON layouts, and export them again.
 - **Compare** four estimators on the same bays: a reference-photo baseline, a classical colour-and-edge classifier,
   a MobileNetV3 classifier and a YOLOX vehicle detector.
 - **Review** counts, a timeline of arrivals and departures, confidence scores, and record your own corrections.
 - **Inspect** measured accuracy on real PKLot photos: pooled and on a lot the models never saw, by weather, with
   denominators and uncertainty intervals, plus a gallery of failures.
-- **Share a demo** safely: every visitor sees only their own uploads, which are deleted within 30 minutes.
+- **Share a demo** safely: every visitor sees only their own uploads, which are deleted on expiry (30 minutes at most,
+  plus up to one cleanup cycle of 60 seconds).
 
 ## Quick start
 
@@ -33,8 +37,13 @@ npm run build
 .\.venv\Scripts\python.exe -m backend.serve --port 8040
 ```
 
-Open <http://127.0.0.1:8040>. The three-bay sample runs straight away with the built-in reference baseline. The real
-PKLot photos need one of the trained models, which are not in the repository:
+Open <http://127.0.0.1:8040>. Select **Save calibration**, then **Run estimate** on the three-bay clip. It uses the
+built-in empty reference and returns one occupied, one free and one unknown bay. The PKLot photos and uploads need
+a verified model. When none is available, the app offers the three-bay example and model setup. After adding weights
+and restarting the server, select **Check model availability again** to use the saved calibration.
+The sunny UFPR04 example also has a labeled recorded CNN result for the bundled photo and its original bay layout.
+
+Clone the published `main` branch for the 0.1.0 source. Available model setup paths:
 
 | Model | Get it | Tested |
 | --- | --- | --- |
@@ -92,9 +101,10 @@ not trained here, and the untuned row shows it without the thresholds picked on 
 ## Limitations
 
 - Accuracy is measured on three PKLot cameras in daytime in Curitiba, Brazil, and only one of them (PUCPR) was held out. Night, snow, side-on cameras and other countries are untested.
-- The reference baseline needs an empty-lot photo. Only the three-bay sample has one, so on real photos and your uploads it shows every bay as unknown until you add a trained model.
+- The reference baseline needs a compatible empty-lot photo. The three-bay and covered examples include one.
 - The trained classical and CNN weights are not published. Training takes the 4.9 GB dataset and produces slightly different weights than the ones behind the table.
-- The YOLOX detector misses small, distant cars on wide, high cameras: on PUCPR it calls 69% of occupied bays free.
+- On held-out PUCPR, the CNN called 0.3% of occupied bays free (612/192,216). Tuned YOLOX called 69% free
+  (132,642/192,216), often missing small or distant cars. Prefer the CNN for similar overhead views.
 - The CNN is weakest in strong sun and hard shadows, and on dark cars in rain (see the [failure gallery](docs/failures/)).
 - Cameras must stay put. If the view moves, redraw the bays.
 - The public demo is not for private photos. The container image has not been built or run on the development machine, and no screen-reader session has been done.
@@ -118,12 +128,17 @@ Run from the repository root with the Python above (add `pip install --require-h
 .\.venv\Scripts\python.exe -m pytest --cov=backend --cov-branch --cov-fail-under=90
 .\.venv\Scripts\python.exe -m ruff check backend tools tests exercises
 .\.venv\Scripts\python.exe -m mypy backend tools
-npm run lint; npm run build; npm run test:config; npm run test:browser
+npm run lint; npm run build; npm run test:config
+npm run test:browser          # no trained weights, as in CI
+npm run test:browser:models   # needs verified weights in .parking/models
 ```
 
 The browser tests need `npx playwright install chromium` (or set `CV04_BROWSER` to a Chromium-based browser) and run
-at desktop width and at 320 px. CI runs the same checks on every push to `main` and `v2/**`/`v3/**` branches. There are no
-tagged releases.
+at desktop width and at 320 px. There are two model profiles. `test:browser` points the server at an empty model folder,
+so it behaves like a clean clone even if weights are cached. `test:browser:models` uses the weights in `.parking/models`
+(or `PARKING_MODELS_DIR`) and fails if no trained model is there; neither downloads anything. Both keep their database
+and uploads in a throwaway folder under `.parking/browser-test/`. CI runs the model-free suite for pushes to `main`,
+`v2/**` and `v3/**`, and for pull requests to `main`. There are no tagged releases.
 
 ## Documentation
 

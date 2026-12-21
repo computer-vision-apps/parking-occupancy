@@ -57,6 +57,10 @@ export function seconds(value: number) {
   return t("seconds", { value: new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(value) })
 }
 
+export function minutes(value: number) {
+  return new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "long" }).format(value)
+}
+
 export function percent(value: number) {
   return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }).format(value)
 }

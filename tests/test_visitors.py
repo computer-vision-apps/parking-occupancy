@@ -4,6 +4,7 @@ import io
 import os
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from backend.app import app
 from backend.demo_guard import cleanup_upload_files
 from backend.storage import ROOT, Store
+from tools.evaluate import synthetic_classical_adapter
 
 API = "/api/v1/lots/demo"
 HOST = "https://demo.example.com"
@@ -76,9 +78,9 @@ def calibrate(client: TestClient, source_id: str, spaces: list[dict], version: i
     return response.json()
 
 
-def run(client: TestClient, source_id: str, version: int) -> dict:
+def run(client: TestClient, source_id: str, version: int, model: str = "reference-v1") -> dict:
     response = client.post(
-        API + "/runs", json={"sourceId": source_id, "configVersion": version, "modelVersion": "reference-v1"}
+        API + "/runs", json={"sourceId": source_id, "configVersion": version, "modelVersion": model}
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -196,18 +198,97 @@ def test_expiry_removes_an_uploads_files_calibration_runs_and_rows(demo: Demo):
     assert frame_shape
     box = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.8], [0.1, 0.8]]
     calibrate(alice, source_id, [{"spaceId": "A", "polygon": box}])
-    run(alice, source_id, 1)
+    adapter = synthetic_classical_adapter()
+    app.state.models.register(adapter)
+    run(alice, source_id, 1, adapter.model_id)
     folder = demo.tmp / "uploads" / source_id
     assert folder.is_dir()
     store: Store = app.state.store
     removed = store.purge_expired(max_age_seconds=600, now=datetime.now(UTC) + timedelta(minutes=11))
     cleanup_upload_files(demo.tmp / "uploads", removed, 600)
     assert source_id in removed and not folder.exists()
-    with sqlite3.connect(store.path) as db:
+    with closing(sqlite3.connect(store.path)) as db:
         for table in ("sources", "calibrations", "runs"):
             assert db.execute(f"SELECT COUNT(*) FROM {table} WHERE camera = ? OR source_id = ?"
                               if table == "sources" else f"SELECT COUNT(*) FROM {table} WHERE camera = ?",
                               (source_id, source_id) if table == "sources" else (source_id,)).fetchone()[0] == 0
+
+
+def test_only_the_owner_can_remove_an_upload_with_its_files_bays_and_runs(demo: Demo):
+    alice, bob = demo.visitor(1), demo.visitor(2)
+    source_id = upload(alice)
+    calibrate(alice, source_id, [{"spaceId": "A", "polygon": [[0.1, 0.1], [0.4, 0.1], [0.4, 0.8], [0.1, 0.8]]}])
+    adapter = synthetic_classical_adapter()
+    app.state.models.register(adapter)
+    run_id = run(alice, source_id, 1, adapter.model_id)["runId"]
+    folder = demo.tmp / "uploads" / source_id
+    refused = bob.delete(API + "/uploads/" + source_id)
+    assert (refused.status_code, refused.json()["code"]) == (404, "source_not_found")
+    foreign = alice.delete(API + "/uploads/" + source_id, headers={"Origin": "https://evil.example.com"})
+    assert (foreign.status_code, foreign.json()["code"]) == (403, "invalid_origin")
+    assert folder.is_dir()
+    removed = alice.delete(API + "/uploads/" + source_id)
+    assert (removed.status_code, removed.json()) == (200, {"removed": source_id})
+    assert not folder.exists()
+    assert source_id not in [item["id"] for item in alice.get(API + "/catalog").json()["sources"]]
+    assert alice.get(f"{API}/runs/{run_id}").status_code == 404
+    with closing(sqlite3.connect(app.state.store.path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM sources WHERE source_id = ?", (source_id,)).fetchone()[0] == 0
+        for table in ("calibrations", "runs"):
+            assert db.execute(f"SELECT COUNT(*) FROM {table} WHERE camera = ?", (source_id,)).fetchone()[0] == 0
+    again = alice.delete(API + "/uploads/" + source_id)
+    assert (again.status_code, again.json()["code"]) == (404, "source_not_found")
+
+
+def test_bundled_samples_and_unknown_lots_cannot_be_removed(demo: Demo):
+    alice = demo.visitor(1)
+    sample = alice.delete(API + "/uploads/" + SAMPLE)
+    assert (sample.status_code, sample.json()["code"]) == (422, "invalid_request")
+    other_lot = alice.delete("/api/v1/lots/other/uploads/upload-0123456789ab")
+    assert (other_lot.status_code, other_lot.json()["code"]) == (404, "lot_not_found")
+    assert SAMPLE in [item["id"] for item in alice.get(API + "/catalog").json()["sources"]]
+
+
+def test_a_removal_that_cannot_delete_the_files_keeps_the_upload_to_retry(demo: Demo):
+    alice = demo.visitor(1)
+    source_id = upload(alice)
+    with patch("backend.demo_guard.shutil.rmtree", side_effect=PermissionError("in use")):
+        failed = alice.delete(API + "/uploads/" + source_id)
+    assert (failed.status_code, failed.json()["code"]) == (503, "removal_incomplete")
+    assert source_id in [item["id"] for item in alice.get(API + "/catalog").json()["sources"]]
+    assert alice.delete(API + "/uploads/" + source_id).status_code == 200
+
+
+def test_the_stated_retention_minutes_never_understate_the_configured_time(tmp_path: Path):
+    config = Demo(tmp_path, PARKING_DEMO_TTL_SECONDS="89")
+    with (
+        patch.dict(os.environ, config.env),
+        patch("backend.app.DATA", tmp_path),
+        patch("backend.app.UPLOADS", tmp_path / "uploads"),
+        TestClient(app, base_url=HOST),
+    ):
+        assert config.visitor(1).get(API + "/catalog").json()["demoTtlMinutes"] == 2
+
+
+def test_local_mode_keeps_uploads_until_they_are_removed(tmp_path: Path):
+    env = {"PARKING_DATA_DIR": str(tmp_path), "CV04_PROFILE": "test-retention", "PARKING_MODE": "local"}
+    local = {"base_url": "http://127.0.0.1:8040", "client": ("127.0.0.1", 50003)}
+    with (
+        patch.dict(os.environ, env),
+        patch("backend.app.DATA", tmp_path),
+        patch("backend.app.UPLOADS", tmp_path / "uploads"),
+    ):
+        with TestClient(app, **local) as client:
+            source_id = upload(client)
+            with closing(sqlite3.connect(app.state.store.path)) as db:
+                expiry = db.execute("SELECT expires_at FROM sources WHERE source_id = ?", (source_id,)).fetchone()
+            assert expiry == (None,)
+        with TestClient(app, **local) as restarted:
+            assert source_id in [item["id"] for item in restarted.get(API + "/catalog").json()["sources"]]
+            assert restarted.delete(API + "/uploads/" + source_id).status_code == 200
+        with TestClient(app, **local) as restarted:
+            assert source_id not in [item["id"] for item in restarted.get(API + "/catalog").json()["sources"]]
+        assert not (tmp_path / "uploads" / source_id).exists()
 
 
 def test_local_mode_is_a_single_user_profile_without_cookies(tmp_path: Path):
@@ -227,7 +308,7 @@ def test_local_mode_is_a_single_user_profile_without_cookies(tmp_path: Path):
 
 def test_upgrade_from_the_previous_schema_keeps_existing_rows_for_the_local_profile(tmp_path: Path):
     path = tmp_path / "old.sqlite3"
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript((ROOT / "migrations" / "001.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "migrations" / "002.sql").read_text(encoding="utf-8"))
         db.execute("INSERT INTO calibrations VALUES ('cam', 1, '[]', '2026-01-01T00:00:00.000+00:00')")

@@ -19,7 +19,7 @@ You can run the Parking Vision container in public demo mode (`PARKING_MODE=demo
 - **Rate limits and concurrency before decoding:** Each client IP is gated by a sliding-window rate limiter (`PARKING_DEMO_RPM`, default 12 heavy uploads/runs per minute) and a global concurrency semaphore (`PARKING_DEMO_CONCURRENCY`, default 2) before reading or decoding uploaded media. Exceeded requests receive `429 Too Many Requests` with a `Retry-After` header.
 - **Private to each visitor:** Each browser gets a random cookie (`parking_visitor`, HttpOnly, SameSite=Lax, Secure on HTTPS or any non-local host). Uploads, calibrations, runs and corrections belong to that cookie's owner; other visitors get `404`. Behind a TLS proxy, set `PARKING_COOKIE_SECURE=1` if the app cannot see that the request was HTTPS.
 - **Caps that never evict someone else:** A visitor keeps at most `PARKING_DEMO_UPLOADS_PER_VISITOR` uploads (default 3); a further upload replaces that visitor's oldest. The demo holds at most `PARKING_DEMO_MAX_UPLOADS` (default 12) in total; beyond that new uploads get `429 demo_capacity`.
-- **Ephemeral retention (<= 30 minutes):** Uploads, calibrations, and runs write to `tmpfs` and expire after `PARKING_DEMO_TTL_SECONDS` (clamped to `<= 1800` seconds). A background sweep deletes expired files and SQLite rows periodically.
+- **Ephemeral retention (<= 30 minutes):** Uploads, calibrations, and runs write to `tmpfs` and expire after `PARKING_DEMO_TTL_SECONDS` (clamped to `<= 1800` seconds). A background sweep (every 10 to 60 seconds, plus on catalog, upload and run requests) deletes expired files and SQLite rows, so deletion can lag the limit by up to one sweep. A visitor can also delete an upload at once.
 - **Per-job CPU cap:** Replays abort with HTTP `422` (`job_cpu_limit`) if processing exceeds `PARKING_DEMO_CPU_SECONDS` (default 15s), and uploads in demo mode are capped at 60 video frames or 16 time-lapse images.
 - **Public demo banner & curated samples:** Every page shows a warning banner not to upload private images, while 3 CC BY 4.0 PKLot lot photos (with blurred plate regions) and synthetic clips are available out of the box.
 
@@ -68,6 +68,7 @@ You can deploy the multi-stage `Dockerfile` on Hugging Face Spaces using the Doc
 | --- | --- | --- |
 | `PARKING_MODE` | `local` | Set to `demo` to enable `0.0.0.0` binding, TTL purge, rate limits, and demo UI banner |
 | `PARKING_DATA_DIR` | `.parking` | Storage directory for SQLite DB and uploads (set `/tmp/parking-demo` in Docker) |
+| `PARKING_MODELS_DIR` | `.parking/models` | Folder the server reads model weights from; each file is still checksum-verified |
 | `PARKING_DEMO_TTL_SECONDS` | `900` | Retention limit in demo mode (hard-clamped between 30s and 1800s / 30 min) |
 | `PARKING_DEMO_RPM` | `12` | Per-client heavy request limit per minute (`POST /uploads`, `POST /runs`) |
 | `PARKING_DEMO_CONCURRENCY` | `2` | Max simultaneous decode/inference requests before returning `429` |
